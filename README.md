@@ -1,0 +1,182 @@
+# DapSync
+
+Synchronize a music library to a digital audio player (DAP), SD card or any folder:
+converting formats the player can't handle, reorganising files with a naming template,
+and only transferring what isn't on the target yet. Includes a GUI and a CLI that share
+the same saved profiles, so you can set something up in the GUI and then automate it.
+
+Runs on Linux, macOS and Windows (pure Python + ffmpeg).
+
+## Installation
+
+```bash
+pip install .            # CLI only (depends on mutagen)
+pip install ".[gui]"     # + Qt GUI (PySide6)
+pip install -e ".[gui,dev]"   # development
+```
+
+You need **ffmpeg** on your `PATH` for conversion (copying works without it):
+
+| OS      | Command                                               |
+|---------|-------------------------------------------------------|
+| Fedora  | `sudo dnf install ffmpeg` (RPM Fusion) or `ffmpeg-free` |
+| Debian/Ubuntu | `sudo apt install ffmpeg`                       |
+| macOS   | `brew install ffmpeg`                                 |
+| Windows | `winget install Gyan.FFmpeg`                          |
+
+Alternatively, set the ffmpeg path in the profile (`--ffmpeg`) or via `DAPSYNC_FFMPEG`.
+Check what is available with `dapsync formats`.
+
+## Quick start
+
+```bash
+# GUI
+dapsync-gui            # or: dapsync gui [PROFILE]
+
+# See what would happen (nothing is written)
+dapsync sync -s ~/Music -t /run/media/$USER/DAP/Music --dry-run
+
+# Save a profile and run it
+dapsync profile save fiio -s ~/Music -t /run/media/$USER/DAP/Music \
+    --supported mp3,aac,flac --format mp3 --bitrate 320 --max-sample-rate 48000
+dapsync sync -p fiio
+```
+
+## How syncing works
+
+1. The source is scanned for audio files (hidden files and macOS `._*` files are ignored,
+   plus anything matching the profile's `exclude` patterns).
+2. Tags are read (cached between runs, so rescans of large libraries are fast).
+3. For each track, the conversion rules decide **copy** or **convert**, and the template
+   produces the target path.
+4. The target is compared against a manifest (`.dapsync-manifest.json` in the target root):
+   - target file missing → transfer
+   - target file present and created by dapsync, source unchanged → skip
+   - target file present and created by dapsync, source changed → transfer again
+   - target file present but **not** created by dapsync → skip (never overwritten)
+5. Optional: files dapsync created earlier that are no longer part of the plan (source
+   deleted, template or format changed) are deleted, and empty folders removed.
+   Files you put on the device yourself are never deleted. If the source looks empty
+   (e.g. an unmounted network share) deletion is refused.
+
+Writes go to a temporary file which is then renamed, so an interrupted sync (unplugged
+device, Ctrl+C) never leaves half-written tracks. Folder artwork (`cover.jpg`,
+`folder.jpg`, … configurable) follows its album to the new location.
+
+Use `--force` to re-transfer everything (e.g. after changing the bitrate — a bitrate
+change alone does not trigger re-conversion; a format change does, since the file
+extension changes).
+
+## Conversion
+
+| Mode          | Behaviour |
+|---------------|-----------|
+| `copy`        | Never convert. |
+| `unsupported` | (default) Convert only formats not listed in `supported_formats`. |
+| `all`         | Convert everything to the target format. With `avoid_lossy_transcode` (default on), lossy files the player supports are copied instead of being re-encoded. |
+
+Output formats: `mp3`, `aac` (.m4a), `ogg` (Vorbis), `opus`, `flac`, `alac` (.m4a), `wav`, `aiff`.
+Source formats recognised: mp3, aac/m4a, alac, ogg, opus, flac, wav, aiff, wma, ape, wavpack, dsd (dsf/dff), mpc.
+
+**Hi-res limits:** `max_sample_rate` / `max_bit_depth` down-convert files the player
+can't play (e.g. 24/192 FLAC → 16/48 FLAC). Resampling stays within the rate family
+(88.2 kHz → 44.1 kHz, 96 kHz → 48 kHz). In `unsupported` mode the format is kept when
+only the resolution needs reducing. DSD is converted to 24-bit PCM at ≤176.4 kHz.
+
+Tags (artist, album artist, album, title, track/disc numbers, date, genre, composer)
+and embedded cover art are preserved across all conversions.
+
+## Naming templates
+
+```
+{albumartist}/[{year} - ]{album}/[{discmulti}-][{track:02} ]{title}
+→ Pink Floyd/1973 - The Dark Side of the Moon/04 Time.mp3
+```
+
+* `{field}` inserts a tag; `{field:spec}` applies a Python format spec (`{track:02}` → `04`,
+  `{artist:.1}` → first letter).
+* `[ … ]` is an optional section, dropped if any field inside it is empty.
+* `/` creates folders. `\[ \] \{ \}` are literal characters.
+* `{source_path}` reproduces the source layout (preset "Keep source structure").
+
+Run `dapsync template` to list all fields and presets, or `dapsync template '<tpl>'`
+to preview. Missing tags fall back to "Unknown Artist" etc.; the title falls back to the
+file name.
+
+All names are made safe for FAT32/exFAT (what most DAPs and SD cards use) regardless of
+the OS you sync from: illegal characters (`: ? * " < > |`, and `/` inside tags like
+"AC/DC") are replaced, trailing dots/spaces and Windows reserved names (`CON`, `AUX`, …)
+are handled, Unicode is NFC-normalised, components are limited to 255 bytes, and name
+collisions are detected case-insensitively. `ascii_only` transliterates for players with
+poor Unicode support.
+
+## Profiles and automation
+
+Profiles are JSON files in the per-user config directory (`dapsync profile path`):
+
+* Linux: `~/.config/dapsync/profiles/` (respects `XDG_CONFIG_HOME`)
+* macOS: `~/Library/Application Support/dapsync/profiles/`
+* Windows: `%APPDATA%\dapsync\profiles\`
+
+Override with `DAPSYNC_CONFIG_DIR` or `--config-dir`.
+
+```bash
+dapsync profile list
+dapsync profile show fiio
+dapsync profile save fiio --bitrate 256                # update one setting
+dapsync profile save fiio-opus --from fiio -f opus     # derive a new profile
+dapsync profile export fiio fiio.json                  # share / version-control
+dapsync profile import fiio.json --name fiio2
+dapsync sync -c fiio.json                              # run straight from a file
+dapsync sync -p fiio --bitrate 192 --save-as fiio-small  # override + save
+```
+
+Any profile setting can be overridden on the command line for one run.
+
+Exit codes for scripts: `0` success, `1` some files failed, `2` configuration error
+(e.g. target not mounted), `130` cancelled. Use `-q` for quiet output.
+
+Example automation:
+
+```bash
+# cron (Linux/macOS): every hour, if the player is mounted
+0 * * * *  [ -d /run/media/me/DAP ] && dapsync sync -p fiio -q
+```
+
+```powershell
+# Windows Task Scheduler action
+dapsync.exe sync -p fiio -q
+```
+
+## Notes for specific devices
+
+* **Target must exist.** If the DAP isn't mounted, the sync aborts instead of filling the
+  empty mount point on your system disk. Use `--mkdir` / "Create target folder" for
+  intentionally new folders.
+* **MTP devices** (many Android-based DAPs) have no drive letter on Windows; on Linux they
+  appear under gvfs, which can't rename files. Disable atomic writes there
+  (`--no-atomic-writes`), or better, sync to the SD card through a card reader or USB
+  mass-storage mode.
+* Copying to slow flash media is limited to 2 parallel writes; conversions use all CPU
+  cores (`--workers`).
+
+## Development
+
+```bash
+pip install -e ".[gui,dev]"
+pytest
+```
+
+Layout (`src/dapsync/`):
+
+| Module         | Purpose |
+|----------------|---------|
+| `cli.py`       | argparse CLI |
+| `gui.py`       | PySide6 GUI |
+| `sync.py`      | planning, manifest, execution |
+| `converter.py` | ffmpeg invocation, tag/cover writing |
+| `metadata.py`  | tag reading (mutagen) and tag cache |
+| `naming.py`    | templates and filename sanitising |
+| `config.py`    | profile model and storage |
+| `formats.py`   | format table, ffmpeg discovery |
+| `paths.py`     | per-OS config/cache directories |

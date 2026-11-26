@@ -1,0 +1,195 @@
+import json
+import os
+import subprocess
+
+import mutagen
+import pytest
+
+from conftest import FFMPEG
+from dapsync.cli import main
+from dapsync.config import Profile
+from dapsync.sync import ActionKind, Manifest, SyncEngine, SyncError
+
+
+def make_profile(src, dst, **kw):
+    p = Profile(name="t", source=str(src), target=str(dst))
+    p.conversion.supported_formats = ["mp3", "flac"]
+    p.conversion.target_format = "mp3"
+    p.conversion.bitrate = 128
+    p.workers = 2
+    for k, v in kw.items():
+        setattr(p, k, v)
+    return p
+
+
+def files(root):
+    return sorted(
+        str(p.relative_to(root)).replace(os.sep, "/")
+        for p in root.rglob("*")
+        if p.is_file() and p.name != Manifest.FILENAME
+    )
+
+
+def test_full_sync_then_incremental(library, tmp_path):
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst)
+    p.conversion.max_sample_rate = 48000
+
+    result = SyncEngine(p).run()
+    assert result.failed == 0, result.errors
+    assert files(dst) == [
+        "AC-DC/Live/03 Thunder - Struck.mp3",
+        "Hi Res/Big/Loud.flac",
+        "Pink Floyd/1971 - Meddle/01 One of These Days.flac",
+        "Pink Floyd/1971 - Meddle/02 A Pillow of Winds.flac",
+        "Pink Floyd/1971 - Meddle/cover.jpg",
+        "Unknown Artist/Unknown Album/untagged.mp3",
+    ]
+    assert (result.copied, result.converted) == (4, 2)
+
+    hires = mutagen.File(dst / "Hi Res/Big/Loud.flac")
+    assert hires.info.sample_rate == 48000
+    assert hires["title"] == ["Loud"]
+
+    # second run: nothing to do
+    result = SyncEngine(p).run()
+    assert (result.copied, result.converted, result.skipped) == (0, 0, 6)
+
+    # a changed source file is re-transferred
+    src = library / "rips/floyd/a.flac"
+    os.utime(src, ns=(src.stat().st_atime_ns, src.stat().st_mtime_ns + 10**9))
+    plan = SyncEngine(p).build_plan()
+    changed = [a for a in plan.actions if a.kind is not ActionKind.SKIP]
+    assert [a.source_rel for a in changed] == ["rips/floyd/a.flac"]
+
+
+def test_converted_files_are_tagged(library, tmp_path):
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst)
+    p.conversion.mode = "all"
+    p.conversion.target_format = "opus"
+    SyncEngine(p).run()
+    audio = mutagen.File(dst / "Pink Floyd/1971 - Meddle/01 One of These Days.opus")
+    assert audio["title"] == ["One of These Days"]
+    assert audio["tracknumber"] == ["1"] and audio["tracktotal"] == ["6"]
+    # mp3 source is lossy and supported -> kept, not re-encoded
+    assert (dst / "AC-DC/Live/03 Thunder - Struck.mp3").exists()
+
+
+def test_dry_run_writes_nothing(library, tmp_path):
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    result = SyncEngine(make_profile(library, dst), dry_run=True).run()
+    assert result.converted == 1 and result.copied == 5
+    assert list(dst.iterdir()) == []
+
+
+def test_existing_unmanaged_files_are_left_alone(library, tmp_path):
+    dst = tmp_path / "dap"
+    target = dst / "AC-DC/Live/03 Thunder - Struck.mp3"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"user's own file")
+    p = make_profile(library, dst, delete_orphans=True)
+    SyncEngine(p).run()
+    assert target.read_bytes() == b"user's own file"
+
+
+def test_orphans_deleted_after_template_change(library, tmp_path):
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    (dst / "unrelated.txt").write_text("keep me")
+    p = make_profile(library, dst, delete_orphans=True)
+    SyncEngine(p).run()
+    p.template = "{artist} - {title}"
+    p.extras = []
+    result = SyncEngine(p).run()
+    assert result.deleted == 6
+    assert files(dst) == [
+        "AC-DC - Thunder - Struck.mp3",
+        "Hi Res - Loud.flac",
+        "Pink Floyd - A Pillow of Winds.flac",
+        "Pink Floyd - One of These Days.flac",
+        "Unknown Artist - untagged.mp3",
+        "unrelated.txt",
+    ]
+    assert not (dst / "Pink Floyd").exists()  # empty folders cleaned up
+
+
+def test_refuses_to_wipe_target_when_source_empty(library, tmp_path):
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    SyncEngine(make_profile(library, dst)).run()
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(SyncError, match="refusing"):
+        SyncEngine(make_profile(empty, dst, delete_orphans=True)).build_plan()
+
+
+def test_missing_target_is_an_error(library, tmp_path):
+    with pytest.raises(SyncError, match="mounted"):
+        SyncEngine(make_profile(library, tmp_path / "not-mounted")).build_plan()
+
+
+def test_cli_profile_roundtrip_and_sync(library, tmp_path, capsys):
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    cfg = ["--config-dir", str(tmp_path / "profiles")]
+    assert main([*cfg, "profile", "save", "dap", "-s", str(library), "-t", str(dst),
+                 "--supported", "mp3,flac", "-f", "aac", "--max-sample-rate", "48000", "--preset",
+                 "Keep source structure"]) == 0
+    assert main([*cfg, "profile", "show", "dap"]) == 0
+    shown = json.loads(capsys.readouterr().out.split("\n", 1)[1])
+    assert shown["conversion"]["target_format"] == "aac"
+    assert shown["conversion"]["max_sample_rate"] == 48000
+
+    assert main([*cfg, "profile", "save", "dap", "--max-sample-rate", "none"]) == 0
+    capsys.readouterr()
+    assert main([*cfg, "profile", "show", "dap"]) == 0
+    assert json.loads(capsys.readouterr().out)["conversion"]["max_sample_rate"] is None
+
+    assert main([*cfg, "sync", "-p", "dap", "-q"]) == 0
+    assert "misc/untagged.m4a" in files(dst)
+    assert "rips/floyd/a.flac" in files(dst)
+
+    export = tmp_path / "dap.json"
+    assert main([*cfg, "profile", "export", "dap", str(export)]) == 0
+    assert main([*cfg, "sync", "-c", str(export), "-n"]) == 0
+    assert "copied 0, converted 0" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("fmt", ["mp3", "aac", "ogg", "opus", "flac", "alac", "wav", "aiff"])
+def test_every_output_format_at_max_bitrate(library, tmp_path, fmt):
+    """Regression: libopus/libvorbis reject 320 kbps on mono input."""
+    from mutagen.flac import FLAC, Picture
+
+    from dapsync.converter import extract_cover
+
+    src = library / "rips/floyd/a.flac"
+    flac = FLAC(src)
+    pic = Picture()
+    jpg = tmp_path / "art.jpg"
+    subprocess.run([FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=32x32", "-frames:v", "1", str(jpg)],
+                   check=True)
+    pic.type, pic.mime, pic.data = 3, "image/jpeg", jpg.read_bytes()
+    flac.add_picture(pic)
+    flac.save()
+
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst, template="{title}", exclude=["misc/*", "rips/floyd/b.flac"])
+    p.conversion.mode = "all"
+    p.conversion.target_format = fmt
+    p.conversion.bitrate = 320
+    p.conversion.max_bit_depth = 16  # forces flac -> flac conversion as well
+    p.conversion.max_sample_rate = 32000
+    result = SyncEngine(p).run()
+    assert result.failed == 0, result.errors
+    out = next(dst.glob("One of These Days.*"))
+    audio = mutagen.File(out)
+    if fmt != "opus":  # opus always decodes at 48 kHz
+        assert audio.info.sample_rate == 32000
+    assert audio.tags is not None
+    if fmt not in ("wav", "aiff"):
+        assert extract_cover(out) is not None
