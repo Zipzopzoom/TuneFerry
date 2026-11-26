@@ -120,3 +120,36 @@ def test_find_singles():
         ("Loose/untagged.mp3", t()),
     ]
     assert find_singles(tracks) == {"Other/Hits/1.mp3", "Loose/single.mp3", "Loose/untagged.mp3"}
+
+
+def test_tag_filters():
+    from dapsync.metadata import matching_tag_filter, parse_tag_filter
+
+    xmas = TrackInfo("mp3", tags={"genre": "Pop", "album": "Hits", "year": "1990"},
+                     multi_values={"genre": ["Pop", "Christmas"]})
+    rules = ["genre=*christmas*"]
+    assert matching_tag_filter(xmas, rules) == "genre=*christmas*"  # second genre value counts
+    assert matching_tag_filter(xmas, ["GENRE=pop"]) == "GENRE=pop"  # case-insensitive, whole value
+    assert matching_tag_filter(xmas, ["genre=po"]) is None
+    assert matching_tag_filter(xmas, ["any=*christ*"])
+    assert matching_tag_filter(xmas, ["year=19*"])
+    assert matching_tag_filter(TrackInfo("mp3", tags={"album": "Last Christmas"}), rules) is None
+    assert matching_tag_filter(TrackInfo("mp3"), ["any=*"]) is None  # no tags, nothing to match
+    for bad in ("genre", "genre=", "mood=happy"):
+        with pytest.raises(ValueError):
+            parse_tag_filter(bad)
+
+
+def test_invalid_tag_filter_fails_validation():
+    from dapsync.config import Profile
+
+    assert any("mood" in e for e in Profile(exclude_tags=["mood=happy"]).validate(require_paths=False))
+
+
+def test_tag_filter_folds_lookalike_punctuation():
+    from dapsync.metadata import matching_tag_filter
+
+    info = TrackInfo("aac", tags={"album": "Bravo Hits X‐Mas Party", "title": "Thank God It’s Christmas"})
+    assert matching_tag_filter(info, ["genre=*christmas*", "any=*x-mas*"]) == "any=*x-mas*"
+    assert matching_tag_filter(info, ["title=*it's*"])
+    assert matching_tag_filter(info, ["album=*x–mas*"])  # pattern side is folded too

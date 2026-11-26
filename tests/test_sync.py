@@ -258,3 +258,26 @@ def test_skip_singles(library, tmp_path):
         "Pink Floyd/1971 - Meddle/01 One of These Days.flac",
         "Pink Floyd/1971 - Meddle/02 A Pillow of Winds.flac",
     ]
+
+
+def test_exclude_tags(library, tmp_path):
+    from conftest import make_audio
+
+    # A FLAC with two genre values; only the second one says Christmas.
+    xmas = make_audio(library / "rips/xmas.flac", codec_args=["-c:a", "flac"], title="Jingle", album="Meddle",
+                      album_artist="Pink Floyd")
+    audio = mutagen.File(xmas)
+    audio["genre"] = ["Rock", "Christmas"]
+    audio.save()
+
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst, exclude_tags=["genre=christmas", "title=thunder*"], skip_singles=True)
+    plan = SyncEngine(p).build_plan()
+    reasons = {a.source_rel: a.reason for a in plan.actions if a.kind is ActionKind.SKIP}
+    assert reasons["rips/xmas.flac"] == "excluded by tag filter genre=christmas"
+    assert reasons["misc/song.mp3"] == "excluded by tag filter title=thunder*"
+    # The excluded track does not count towards its album, so Meddle still has 2 tracks.
+    assert not any(r.startswith("single") for s, r in reasons.items() if s.startswith("rips/floyd"))
+    targets = [a.target_rel for a in plan.actions if a.kind is not ActionKind.SKIP]
+    assert not any("Jingle" in t or "Thunder" in t for t in targets)

@@ -42,7 +42,7 @@ except ImportError as exc:  # pragma: no cover
 from . import __version__
 from .config import CONVERSION_MODES, MP3_MODES, Profile, ProfileStore, load_profile_file, save_profile_file
 from .formats import OUTPUT_FORMATS, SOURCE_FORMATS, find_ffmpeg
-from .metadata import TagCache
+from .metadata import TAG_FILTER_FIELDS, TagCache
 from .naming import FIELDS, SAMPLE_VALUES, TEMPLATE_PRESETS, TemplateError, render_template
 from .sync import ActionKind, Event, Plan, SyncEngine, SyncError, SyncResult
 
@@ -227,6 +227,14 @@ class MainWindow(QMainWindow):
         self.exclude_edit = QLineEdit()
         self.exclude_edit.setToolTip("Comma separated patterns (relative paths or names), e.g. Podcasts/*, *live*")
         form.addRow("Exclude:", self.exclude_edit)
+        self.exclude_tags_edit = QLineEdit()
+        self.exclude_tags_edit.setPlaceholderText("e.g. genre=*christmas*, album=*xmas*")
+        self.exclude_tags_edit.setToolTip(
+            "Comma separated field=pattern rules; tracks matching any rule are not synced.\n"
+            "Patterns are case-insensitive wildcards (* and ?) matched against the whole value.\n"
+            "Fields: " + ", ".join(TAG_FILTER_FIELDS) + " (any = every field)."
+        )
+        form.addRow("Exclude by tag:", self.exclude_tags_edit)
         self.skip_singles_cb = QCheckBox("Skip singles (tracks that are the only track of their album)")
         self.skip_singles_cb.setToolTip(
             "Albums are matched by album + album artist tags (or album + folder without an album artist). "
@@ -410,6 +418,7 @@ class MainWindow(QMainWindow):
         self.ascii_cb.setChecked(p.ascii_only)
         self.extras_edit.setText(", ".join(p.extras))
         self.exclude_edit.setText(", ".join(p.exclude))
+        self.exclude_tags_edit.setText(", ".join(p.exclude_tags))
         self.skip_singles_cb.setChecked(p.skip_singles)
         c = p.conversion
         self._select_data(self.mode_combo, c.mode)
@@ -437,6 +446,7 @@ class MainWindow(QMainWindow):
         p.ascii_only = self.ascii_cb.isChecked()
         p.extras = _csv(self.extras_edit.text())
         p.exclude = _csv(self.exclude_edit.text())
+        p.exclude_tags = _csv(self.exclude_tags_edit.text())
         p.skip_singles = self.skip_singles_cb.isChecked()
         c = p.conversion
         c.mode = self.mode_combo.currentData()

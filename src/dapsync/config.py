@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from .formats import OUTPUT_FORMATS, SOURCE_FORMATS
+from .metadata import parse_tag_filter
 from .naming import DEFAULT_TEMPLATE, validate_template
 from .paths import user_config_dir
 
@@ -58,6 +59,8 @@ class Profile:
     conversion: ConversionSettings = field(default_factory=ConversionSettings)
     extras: list[str] = field(default_factory=lambda: list(DEFAULT_EXTRAS))
     exclude: list[str] = field(default_factory=list)
+    # Tag filters like "genre=*christmas*": matching tracks are not synced.
+    exclude_tags: list[str] = field(default_factory=list)
     delete_orphans: bool = False
     # Leave out tracks that are the only track of their album in the source library.
     skip_singles: bool = False
@@ -90,6 +93,11 @@ class Profile:
             dst = Path(self.target).expanduser().resolve()
             if src == dst or src in dst.parents or dst in src.parents:
                 errors.append("source and target must not be the same or nested in each other")
+        for rule in self.exclude_tags:
+            try:
+                parse_tag_filter(rule)
+            except ValueError as exc:
+                errors.append(str(exc))
         if err := validate_template(self.template):
             errors.append(f"template: {err}")
         c = self.conversion

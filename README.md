@@ -46,6 +46,11 @@ dapsync sync -p fiio
 
 1. The source is scanned for audio files (hidden files and macOS `._*` files are ignored,
    plus anything matching the profile's `exclude` patterns).
+   Tag filters in `exclude_tags` (`--exclude-tags`) leave out tracks by their tags, e.g.
+   `genre=*christmas*,album=*xmas*`. Each rule is `field=pattern`, a case-insensitive
+   wildcard matched against the whole value (every value, for multi-value tags such as
+   several genres). Fields: artist, albumartist, album, title, genre, composer, date,
+   year, track, disc, or `any` for all of them. A track matching any rule is skipped.
    With `skip_singles` (`--skip-singles`), tracks that are the only track of their album
    are left out too. Albums are matched by album + album artist tags (album + folder when
    there is no album artist, so compilations stay together). Tracks without an album tag

@@ -26,7 +26,7 @@ from .converter import (
     lossy_rate_cap,
 )
 from .formats import EXTENSION_FORMATS, OUTPUT_FORMATS, find_ffmpeg, is_lossless, pick_encoder
-from .metadata import TagCache, TrackInfo
+from .metadata import TagCache, TrackInfo, matching_tag_filter
 from .naming import TemplateError, build_values, render_template, sanitize_component
 
 log = logging.getLogger(__name__)
@@ -351,9 +351,23 @@ class SyncEngine:
         taken: set[str] = set()
         target_dirs: dict[str, set[str]] = defaultdict(set)
         tpl_kwargs = {"ascii_only": p.ascii_only, "max_component_bytes": p.max_component_bytes}
-        singles = find_singles([(rel, info) for (_, rel, _), info in zip(audio_files, infos)]) if p.skip_singles else set()
+        tag_excluded = {}
+        if p.exclude_tags:
+            for (_, rel, _), info in zip(audio_files, infos):
+                if rule := matching_tag_filter(info, p.exclude_tags):
+                    tag_excluded[rel] = rule
+        # Albums are judged by the tracks that are actually synced.
+        singles = (
+            find_singles([(rel, info) for (_, rel, _), info in zip(audio_files, infos) if rel not in tag_excluded])
+            if p.skip_singles
+            else set()
+        )
 
         for (path, rel, st), info in zip(audio_files, infos):
+            if rel in tag_excluded:
+                reason = f"excluded by tag filter {tag_excluded[rel]}"
+                plan.actions.append(Action(ActionKind.SKIP, "", path, rel, reason, size=st.st_size, mtime_ns=st.st_mtime_ns))
+                continue
             if rel in singles:
                 # Not part of the plan's targets, so a copy from an earlier sync counts as an orphan.
                 reason = "single (only track of its album)" if info.tags.get("album") else "single (no album tag)"

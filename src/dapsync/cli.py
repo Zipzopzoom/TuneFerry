@@ -51,6 +51,8 @@ def add_profile_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--exclude", type=_csv, metavar="GLOB,...", help="source paths to ignore")
     g.add_argument("--delete-orphans", action=argparse.BooleanOptionalAction, default=None,
                    help="delete files dapsync previously wrote that are no longer in the source")
+    g.add_argument("--exclude-tags", type=_csv, metavar="FIELD=GLOB,...",
+                   help="skip tracks whose tags match, e.g. genre=*christmas*,album=*xmas*")
     g.add_argument("--skip-singles", action=argparse.BooleanOptionalAction, default=None,
                    help="leave out tracks that are the only track of their album")
     g.add_argument("--ascii-only", action=argparse.BooleanOptionalAction, default=None, help="ASCII-only file names")
@@ -61,7 +63,7 @@ def add_profile_options(p: argparse.ArgumentParser) -> None:
 
 
 def apply_overrides(profile: Profile, args: argparse.Namespace) -> Profile:
-    for attr in ("source", "target", "template", "extras", "exclude", "delete_orphans", "skip_singles",
+    for attr in ("source", "target", "template", "extras", "exclude", "exclude_tags", "delete_orphans", "skip_singles",
                  "ascii_only", "atomic_writes", "workers", "ffmpeg"):
         value = getattr(args, attr, None)
         if value is not None:

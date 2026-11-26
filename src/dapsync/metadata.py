@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import threading
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -41,6 +42,9 @@ class TrackInfo:
     sample_rate: int | None = None
     bits_per_sample: int | None = None
     duration: float | None = None
+    # All values of normalised tags that hold more than one (e.g. two genres);
+    # ``tags`` keeps only the first, which is what naming templates use.
+    multi_values: dict[str, list[str]] = field(default_factory=dict)
     bitrate: int | None = None  # kbps (average for VBR), as reported by mutagen
     error: str | None = None
 
@@ -63,6 +67,82 @@ def _first_text(value) -> str | None:
         value = value.value
     text = str(value).split("\0")[0].strip()  # APEv2 multi-values are NUL separated
     return text or None
+
+
+def _all_texts(value) -> list[str]:
+    if hasattr(value, "text"):  # ID3 frame
+        value = value.text
+    values = value if isinstance(value, (list, tuple)) else [value]
+    out = []
+    for v in values:
+        if hasattr(v, "value"):  # ASF attribute
+            v = v.value
+        if v is not None:
+            out += [part.strip() for part in str(v).split("\0") if part.strip()]  # APEv2: NUL separated
+    return out
+
+
+def multi_tag_values(raw_tags) -> dict[str, list[str]]:
+    """Normalised tag name -> all its values, for tags that have more than one."""
+    try:
+        items = list(raw_tags.items()) if raw_tags is not None else []
+    except (AttributeError, TypeError):
+        items = []
+    lowered: dict[str, object] = {}
+    for key, value in items:
+        lowered.setdefault(str(key).lower(), value)
+    result: dict[str, list[str]] = {}
+    for name, aliases in TAG_ALIASES.items():
+        alias = next((a for a in aliases if a in lowered), None)
+        if alias is not None:
+            values = _all_texts(lowered[alias])
+            if len(values) > 1:
+                result[name] = values
+    return result
+
+
+# Fields usable in tag filters: the normalised tags, the derived year, and "any".
+TAG_FILTER_FIELDS = (*TAG_ALIASES, "year", "any")
+
+
+# Look-alike characters taggers often use (e.g. "X\u2010Mas" with U+2010 HYPHEN): folded to
+# ASCII so a filter typed on a normal keyboard still matches.
+_FOLD_CHARS = str.maketrans(
+    {**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe58\ufe63\uff0d", "-"),
+     **dict.fromkeys("\u2018\u2019\u201a\u201b\u2032\u00b4\u0060", "'"),
+     **dict.fromkeys("\u201c\u201d\u201e\u201f\u2033", '"')}
+)
+
+
+def _fold(text: str) -> str:
+    """Case-, width- and punctuation-insensitive form used for tag filter matching."""
+    return unicodedata.normalize("NFKC", text).translate(_FOLD_CHARS).casefold()
+
+
+def parse_tag_filter(rule: str) -> tuple[str, str]:
+    """'genre=*christmas*' -> ('genre', '*christmas*'). Raises ValueError if malformed."""
+    name, sep, pattern = rule.partition("=")
+    name, pattern = name.strip().lower(), pattern.strip()
+    if not sep or not pattern:
+        raise ValueError(f"tag filter {rule!r} must look like field=pattern, e.g. genre=*christmas*")
+    if name not in TAG_FILTER_FIELDS:
+        raise ValueError(f"tag filter {rule!r}: unknown field {name!r} (use one of {', '.join(TAG_FILTER_FIELDS)})")
+    return name, pattern
+
+
+def matching_tag_filter(info: TrackInfo, rules: list[str]) -> str | None:
+    """Return the first rule matching the track's tags (case-insensitive glob), or None."""
+    import fnmatch
+
+    for rule in rules:
+        name, pattern = parse_tag_filter(rule)
+        pattern = _fold(pattern)
+        names = [n for n in TAG_FILTER_FIELDS if n != "any"] if name == "any" else [name]
+        for n in names:
+            values = info.multi_values.get(n) or ([info.tags[n]] if info.tags.get(n) not in (None, "") else [])
+            if any(fnmatch.fnmatchcase(_fold(str(v)), pattern) for v in values):
+                return rule
+    return None
 
 
 def _split_number(text: str | None) -> tuple[int | None, int | None]:
@@ -156,6 +236,7 @@ def read_track_info(path: Path) -> TrackInfo:
         sample_rate=getattr(info, "sample_rate", None) or None,
         bits_per_sample=bits,
         duration=getattr(info, "length", None),
+        multi_values=multi_tag_values(audio.tags),
         bitrate=(getattr(info, "bitrate", 0) or 0) // 1000 or None,
     )
 
@@ -163,7 +244,7 @@ def read_track_info(path: Path) -> TrackInfo:
 class TagCache:
     """Persistent cache of TrackInfo keyed by path, invalidated by size+mtime."""
 
-    VERSION = 2  # 2: TrackInfo.bitrate
+    VERSION = 3  # 2: TrackInfo.bitrate, 3: TrackInfo.multi_values
 
     def __init__(self, path: Path | None = None):
         self.path = path or (user_cache_dir() / "tagcache.json")
