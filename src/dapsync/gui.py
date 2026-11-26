@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 try:
-    from PySide6.QtCore import QObject, QSettings, Qt, QThread, Signal
+    from PySide6.QtCore import QObject, QSettings, Qt, QThread, QTimer, Signal
     from PySide6.QtGui import QAction, QFont
     from PySide6.QtWidgets import (
         QApplication,
@@ -323,14 +323,33 @@ class MainWindow(QMainWindow):
         self.plan_tree.setColumnWidth(0, 80)
         self.plan_tree.setColumnWidth(1, 380)
         self.plan_tree.setColumnWidth(2, 220)
-        self.show_skips_cb = QCheckBox("Show skipped files")
-        self.show_skips_cb.toggled.connect(lambda _: self._populate_plan(self._last_plan))
         self._last_plan: Plan | None = None
+
+        # Filter bar: one toggle per action kind (with counts) plus a free-text filter.
+        filters = QHBoxLayout()
+        filters.addWidget(QLabel("Show:"))
+        self.kind_filters: dict[ActionKind, QCheckBox] = {}
+        for kind in ActionKind:
+            cb = QCheckBox(kind.value)
+            cb.setChecked(kind is not ActionKind.SKIP)
+            cb.toggled.connect(lambda _: self._apply_plan_filter())
+            self.kind_filters[kind] = cb
+            filters.addWidget(cb)
+        self.plan_filter_edit = QLineEdit()
+        self.plan_filter_edit.setPlaceholderText("Filter by target, source or reason…")
+        self.plan_filter_edit.setClearButtonEnabled(True)
+        self._filter_timer = QTimer(self, singleShot=True, interval=150)  # debounce typing
+        self._filter_timer.timeout.connect(self._apply_plan_filter)
+        self.plan_filter_edit.textChanged.connect(lambda _: self._filter_timer.start())
+        filters.addWidget(self.plan_filter_edit, 1)
+        self.plan_count_label = QLabel()
+        filters.addWidget(self.plan_count_label)
+
         top = QWidget()
         tl = QVBoxLayout(top)
         tl.setContentsMargins(0, 0, 0, 0)
+        tl.addLayout(filters)
         tl.addWidget(self.plan_tree)
-        tl.addWidget(self.show_skips_cb)
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(20000)
@@ -561,16 +580,34 @@ class MainWindow(QMainWindow):
         self._populate_plan(plan)
 
     def _populate_plan(self, plan: Plan | None) -> None:
+        """Add every action once; filtering then only hides/shows rows."""
         self.plan_tree.clear()
-        if plan is None:
-            return
-        show_skips = self.show_skips_cb.isChecked()
-        items = [
-            QTreeWidgetItem([a.kind.value, a.target_rel, a.reason, a.source_rel])
-            for a in plan.actions
-            if show_skips or a.kind is not ActionKind.SKIP
-        ]
+        actions = plan.actions if plan else []
+        for kind, cb in self.kind_filters.items():
+            cb.setText(f"{kind.value} ({sum(1 for a in actions if a.kind is kind)})")
+        items = []
+        for a in actions:
+            item = QTreeWidgetItem([a.kind.value, a.target_rel, a.reason, a.source_rel])
+            item.setData(0, Qt.UserRole, a.kind.value)
+            items.append(item)
         self.plan_tree.addTopLevelItems(items)
+        self._apply_plan_filter()
+
+    def _apply_plan_filter(self) -> None:
+        kinds = {k.value for k, cb in self.kind_filters.items() if cb.isChecked()}
+        needle = self.plan_filter_edit.text().strip().casefold()
+        total = self.plan_tree.topLevelItemCount()
+        shown = 0
+        self.plan_tree.setUpdatesEnabled(False)
+        for i in range(total):
+            item = self.plan_tree.topLevelItem(i)
+            visible = item.data(0, Qt.UserRole) in kinds and (
+                not needle or any(needle in item.text(col).casefold() for col in (1, 2, 3))
+            )
+            item.setHidden(not visible)
+            shown += visible
+        self.plan_tree.setUpdatesEnabled(True)
+        self.plan_count_label.setText(f"{shown} of {total}" if total else "")
 
     def _on_finished(self, result: SyncResult | None, error: str) -> None:
         self._set_running(False)
