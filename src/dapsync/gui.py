@@ -40,7 +40,7 @@ except ImportError as exc:  # pragma: no cover
     raise ImportError("PySide6 is required for the GUI: pip install 'dapsync[gui]'") from exc
 
 from . import __version__
-from .config import CONVERSION_MODES, Profile, ProfileStore, load_profile_file, save_profile_file
+from .config import CONVERSION_MODES, MP3_MODES, Profile, ProfileStore, load_profile_file, save_profile_file
 from .formats import OUTPUT_FORMATS, SOURCE_FORMATS, find_ffmpeg
 from .metadata import TagCache
 from .naming import FIELDS, SAMPLE_VALUES, TEMPLATE_PRESETS, TemplateError, render_template
@@ -250,8 +250,14 @@ class MainWindow(QMainWindow):
         self.bitrate_spin.setSingleStep(32)
         self.bitrate_spin.setSuffix(" kbps")
         form.addRow("Bitrate (lossy):", self.bitrate_spin)
+        self.mp3_mode_combo = QComboBox()
+        for key, desc in MP3_MODES.items():
+            self.mp3_mode_combo.addItem(desc, key)
+        form.addRow("MP3 encoding:", self.mp3_mode_combo)
         self.avoid_lossy_cb = QCheckBox("Never re-encode lossy files the player supports (avoids quality loss)")
         form.addRow("", self.avoid_lossy_cb)
+        self.reencode_cb = QCheckBox("Re-encode lossy files above this bitrate, even if supported (smaller, some quality loss)")
+        form.addRow("", self.reencode_cb)
         self.rate_combo = QComboBox()
         for r in SAMPLE_RATES:
             self.rate_combo.addItem("No limit" if r is None else f"{r / 1000:g} kHz", r)
@@ -383,7 +389,9 @@ class MainWindow(QMainWindow):
         self._select_data(self.mode_combo, c.mode)
         self._select_data(self.format_combo, c.target_format)
         self.bitrate_spin.setValue(int(c.bitrate))
+        self._select_data(self.mp3_mode_combo, c.mp3_mode)
         self.avoid_lossy_cb.setChecked(c.avoid_lossy_transcode)
+        self.reencode_cb.setChecked(c.reencode_above_bitrate)
         self._select_data(self.rate_combo, c.max_sample_rate)
         self._select_data(self.depth_combo, c.max_bit_depth)
         for name, cb in self.format_checks.items():
@@ -407,7 +415,9 @@ class MainWindow(QMainWindow):
         c.mode = self.mode_combo.currentData()
         c.target_format = self.format_combo.currentData()
         c.bitrate = self.bitrate_spin.value()
+        c.mp3_mode = self.mp3_mode_combo.currentData()
         c.avoid_lossy_transcode = self.avoid_lossy_cb.isChecked()
+        c.reencode_above_bitrate = self.reencode_cb.isChecked()
         c.max_sample_rate = self.rate_combo.currentData()
         c.max_bit_depth = self.depth_combo.currentData()
         c.supported_formats = [n for n, cb in self.format_checks.items() if cb.isChecked()]

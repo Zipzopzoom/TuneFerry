@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 
 from . import __version__
-from .config import CONVERSION_MODES, Profile, ProfileStore, load_profile_file, save_profile_file
+from .config import CONVERSION_MODES, MP3_MODES, Profile, ProfileStore, load_profile_file, save_profile_file
 from .formats import OUTPUT_FORMATS, SOURCE_FORMATS, available_encoders, find_ffmpeg, pick_encoder
 from .metadata import TagCache
 from .naming import FIELDS, SAMPLE_VALUES, TEMPLATE_PRESETS, TemplateError, render_template
@@ -37,6 +37,7 @@ def add_profile_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--mode", choices=list(CONVERSION_MODES), help="conversion mode")
     g.add_argument("-f", "--format", dest="target_format", choices=list(OUTPUT_FORMATS), help="conversion target format")
     g.add_argument("-b", "--bitrate", type=int, help="bitrate in kbps for lossy formats")
+    g.add_argument("--mp3-mode", choices=list(MP3_MODES), help="MP3 encoding: constant or variable bitrate")
     g.add_argument("--supported", type=_csv, metavar="FMT,...", help="formats the player plays natively")
     # SUPPRESS: the attribute only exists if the flag was given, since "none" is a valid value.
     g.add_argument("--max-sample-rate", type=_optional_int, default=argparse.SUPPRESS, metavar="HZ|none",
@@ -44,6 +45,8 @@ def add_profile_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--max-bit-depth", type=_optional_int, choices=[None, 16, 24], default=argparse.SUPPRESS,
                    metavar="16|24|none", help="down-convert audio above this bit depth")
     g.add_argument("--avoid-lossy-transcode", action=argparse.BooleanOptionalAction, default=None)
+    g.add_argument("--reencode-above-bitrate", action=argparse.BooleanOptionalAction, default=None,
+                   help="re-encode lossy files above the bitrate even if the player supports them")
     g.add_argument("--extras", type=_csv, metavar="GLOB,...", help="extra files to copy with albums, e.g. cover.jpg")
     g.add_argument("--exclude", type=_csv, metavar="GLOB,...", help="source paths to ignore")
     g.add_argument("--delete-orphans", action=argparse.BooleanOptionalAction, default=None,
@@ -64,7 +67,8 @@ def apply_overrides(profile: Profile, args: argparse.Namespace) -> Profile:
     if getattr(args, "preset", None):
         profile.template = TEMPLATE_PRESETS[args.preset]
     c = profile.conversion
-    for attr in ("mode", "target_format", "bitrate", "avoid_lossy_transcode"):
+    for attr in ("mode", "target_format", "bitrate", "mp3_mode", "avoid_lossy_transcode",
+                 "reencode_above_bitrate"):
         value = getattr(args, attr, None)
         if value is not None:
             setattr(c, attr, value)

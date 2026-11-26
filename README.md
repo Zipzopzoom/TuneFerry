@@ -63,9 +63,8 @@ Writes go to a temporary file which is then renamed, so an interrupted sync (unp
 device, Ctrl+C) never leaves half-written tracks. Folder artwork (`cover.jpg`,
 `folder.jpg`, … configurable) follows its album to the new location.
 
-Use `--force` to re-transfer everything (e.g. after changing the bitrate — a bitrate
-change alone does not trigger re-conversion; a format change does, since the file
-extension changes).
+Changing conversion settings (bitrate, MP3 CBR/VBR, sample rate, bit depth) re-converts
+the affected files on the next sync. Use `--force` to re-transfer everything.
 
 ## Conversion
 
@@ -74,6 +73,15 @@ extension changes).
 | `copy`        | Never convert. |
 | `unsupported` | (default) Convert only formats not listed in `supported_formats`. |
 | `all`         | Convert everything to the target format. With `avoid_lossy_transcode` (default on), lossy files the player supports are copied instead of being re-encoded. |
+
+**MP3 encoding:** `mp3_mode` (`--mp3-mode cbr|vbr`) picks constant bitrate (default) or
+LAME VBR. In VBR mode the bitrate selects the highest-quality `-V` preset whose typical
+average fits within it (192 → V2 ≈ 190 kbps, 320 → V0 ≈ 245 kbps).
+Supported lossy files (e.g. MP3s when the player plays MP3) are copied unchanged, so they
+keep their original bitrate. Enable `reencode_above_bitrate` (`--reencode-above-bitrate`)
+to re-encode those whose bitrate is more than 10% above the configured bitrate. They keep
+their format in `unsupported` mode (a 320 kbps MP3 becomes a 192 kbps MP3). Re-encoding
+lossy audio costs some quality, so this is off by default.
 
 Output formats: `mp3`, `aac` (.m4a), `ogg` (Vorbis), `opus`, `flac`, `alac` (.m4a), `wav`, `aiff`.
 Source formats recognised: mp3, aac/m4a, alac, ogg, opus, flac, wav, aiff, wma, ape, wavpack, dsd (dsf/dff), mpc.

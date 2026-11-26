@@ -41,6 +41,7 @@ class TrackInfo:
     sample_rate: int | None = None
     bits_per_sample: int | None = None
     duration: float | None = None
+    bitrate: int | None = None  # kbps (average for VBR), as reported by mutagen
     error: str | None = None
 
     def to_json(self) -> dict:
@@ -155,13 +156,14 @@ def read_track_info(path: Path) -> TrackInfo:
         sample_rate=getattr(info, "sample_rate", None) or None,
         bits_per_sample=bits,
         duration=getattr(info, "length", None),
+        bitrate=(getattr(info, "bitrate", 0) or 0) // 1000 or None,
     )
 
 
 class TagCache:
     """Persistent cache of TrackInfo keyed by path, invalidated by size+mtime."""
 
-    VERSION = 1
+    VERSION = 2  # 2: TrackInfo.bitrate
 
     def __init__(self, path: Path | None = None):
         self.path = path or (user_cache_dir() / "tagcache.json")

@@ -193,3 +193,46 @@ def test_every_output_format_at_max_bitrate(library, tmp_path, fmt):
     assert audio.tags is not None
     if fmt not in ("wav", "aiff"):
         assert extract_cover(out) is not None
+
+
+def _mp3_bitrate(path):
+    return mutagen.File(path).info.bitrate // 1000
+
+
+def test_mp3_cbr_vbr_and_bitrate_change_reconverts(library, tmp_path):
+    from mutagen.mp3 import BitrateMode
+
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst, template="{title}", exclude=["misc/*", "rips/floyd/b.flac"])
+    p.conversion.supported_formats = ["mp3"]
+    p.conversion.bitrate = 192
+    assert SyncEngine(p).run().converted == 1
+    out = dst / "One of These Days.mp3"
+    assert abs(_mp3_bitrate(out) - 192) <= 2
+    assert mutagen.File(out).info.bitrate_mode != BitrateMode.VBR
+
+    assert SyncEngine(p).run().skipped == 1  # unchanged settings -> up to date
+
+    p.conversion.bitrate = 128  # bitrate change alone must re-convert
+    assert SyncEngine(p).run().converted == 1
+    assert abs(_mp3_bitrate(out) - 128) <= 2
+
+    p.conversion.mp3_mode = "vbr"
+    assert SyncEngine(p).run().converted == 1
+    assert mutagen.File(out).info.bitrate_mode == BitrateMode.VBR
+
+
+def test_reencode_above_bitrate_shrinks_supported_mp3(library, tmp_path):
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst, template="{title}", exclude=["rips/*", "misc/*.flac", "misc/*.ogg"])
+    p.conversion.supported_formats = ["mp3"]
+    p.conversion.bitrate = 64
+    assert SyncEngine(p).run().copied == 1  # off by default: 128 kbps source copied as-is
+    out = dst / "Thunder - Struck.mp3"
+    assert abs(_mp3_bitrate(out) - 128) <= 2
+
+    p.conversion.reencode_above_bitrate = True
+    assert SyncEngine(p).run().converted == 1  # copied file is replaced by the re-encode
+    assert abs(_mp3_bitrate(out) - 64) <= 2

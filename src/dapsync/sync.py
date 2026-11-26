@@ -32,6 +32,9 @@ from .naming import TemplateError, build_values, render_template, sanitize_compo
 log = logging.getLogger(__name__)
 
 DSD_DEFAULT_MAX_RATE = 176400
+# Lossy sources up to this much above the target bitrate are not re-encoded: VBR averages
+# and container overhead vary a little, and re-encoding to save a few % only loses quality.
+BITRATE_TOLERANCE = 1.10
 MANIFEST_SAVE_EVERY = 20
 
 
@@ -179,8 +182,14 @@ def plan_conversion(info: TrackInfo, conv: ConversionSettings) -> tuple[Conversi
     depth_cap = conv.max_bit_depth if (conv.max_bit_depth and bits and bits > conv.max_bit_depth) else None
     too_hires = bool(rate_cap or depth_cap)
     supported = src in conv.supported_formats
+    over_bitrate = bool(
+        conv.reencode_above_bitrate
+        and not is_lossless(src)
+        and info.bitrate
+        and info.bitrate > int(conv.bitrate) * BITRATE_TOLERANCE
+    )
 
-    if not too_hires:
+    if not too_hires and not over_bitrate:
         if conv.mode == "unsupported" and supported:
             return None, "supported format"
         if conv.mode == "all":
@@ -199,6 +208,8 @@ def plan_conversion(info: TrackInfo, conv: ConversionSettings) -> tuple[Conversi
             reason += f" ({info.sample_rate} Hz)"
         if depth_cap:
             reason += f" ({bits} bit)"
+    elif over_bitrate:
+        reason = f"{info.bitrate} kbps above {conv.bitrate} kbps"
     elif not supported:
         reason = f"{src} not supported"
     else:
@@ -219,7 +230,8 @@ def plan_conversion(info: TrackInfo, conv: ConversionSettings) -> tuple[Conversi
         candidates = [r for r in (rate_cap, lossy_rate_cap(info.sample_rate)) if r]
         sample_rate = min(candidates) if candidates else None
         bit_depth = None
-    return ConversionJob(out, int(conv.bitrate), sample_rate, bit_depth), reason
+    vbr = out == "mp3" and conv.mp3_mode == "vbr"
+    return ConversionJob(out, int(conv.bitrate), sample_rate, bit_depth, vbr), reason
 
 
 def _matches(patterns: list[str], rel: str, name: str) -> bool:
@@ -463,6 +475,8 @@ class SyncEngine:
             or entry.get("mtime_ns") != action.mtime_ns
         ):
             action.reason = f"source changed; {action.reason}"
+        elif "settings" in entry and entry["settings"] != (action.job.signature() if action.job else "copy"):
+            action.reason = f"conversion settings changed; {action.reason}"
         else:
             action.kind = ActionKind.SKIP
             action.reason = "up to date"

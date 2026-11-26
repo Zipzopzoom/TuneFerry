@@ -18,6 +18,11 @@ CONVERSION_MODES = {
     "all": "Convert everything to the target format",
 }
 
+MP3_MODES = {
+    "cbr": "CBR (constant bitrate)",
+    "vbr": "VBR (variable bitrate, LAME -V preset nearest the bitrate)",
+}
+
 DEFAULT_SUPPORTED = ["mp3", "aac", "flac", "ogg", "opus", "wav"]
 DEFAULT_EXTRAS = ["cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png"]
 
@@ -27,9 +32,13 @@ class ConversionSettings:
     mode: str = "unsupported"
     target_format: str = "mp3"
     bitrate: int = 320  # kbps, lossy formats only
+    mp3_mode: str = "cbr"  # "cbr" or "vbr" (see MP3_MODES)
     supported_formats: list[str] = field(default_factory=lambda: list(DEFAULT_SUPPORTED))
     # Never re-encode a lossy source (mp3 -> opus etc.) if the player can play it.
     avoid_lossy_transcode: bool = True
+    # Re-encode lossy files the player supports if their bitrate is above ``bitrate``
+    # (overrides avoid_lossy_transcode for those files; costs some quality, saves space).
+    reencode_above_bitrate: bool = False
     # Down-convert hi-res audio the player cannot handle (None = no limit).
     max_sample_rate: int | None = None
     max_bit_depth: int | None = None
@@ -91,6 +100,8 @@ class Profile:
             errors.append(f"unknown supported formats: {', '.join(unknown)}")
         if not 8 <= int(c.bitrate) <= 512:
             errors.append("bitrate must be between 8 and 512 kbps")
+        if c.mp3_mode not in MP3_MODES:
+            errors.append(f"mp3 mode must be one of {', '.join(MP3_MODES)}")
         if c.max_bit_depth not in (None, 16, 24):
             errors.append("max bit depth must be 16 or 24")
         if c.max_sample_rate is not None and int(c.max_sample_rate) < 8000:

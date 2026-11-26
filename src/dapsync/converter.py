@@ -32,9 +32,13 @@ class ConversionJob:
     bitrate: int = 320
     sample_rate: int | None = None  # resample to this rate
     bit_depth: int | None = None  # 16 or 24, lossless outputs only
+    vbr: bool = False  # MP3 only: LAME VBR (-q:a) targeting ``bitrate`` instead of CBR
 
     def signature(self) -> str:
-        return f"{self.out_format}:{self.bitrate}:{self.sample_rate or ''}:{self.bit_depth or ''}"
+        """Settings that affect the output file; stored in the manifest to detect changes."""
+        bitrate = "" if OUTPUT_FORMATS[self.out_format].lossless else self.bitrate
+        sig = f"{self.out_format}:{bitrate}:{self.sample_rate or ''}:{self.bit_depth or ''}"
+        return sig + ":vbr" if self.vbr else sig
 
 
 def capped_sample_rate(source_rate: int | None, limit: int | None) -> int | None:
@@ -62,6 +66,19 @@ def _vorbis_quality(bitrate: int) -> int:
     return 10
 
 
+# LAME VBR presets: (approximate average stereo kbps, -V level), ascending.
+_LAME_VBR = ((65, 9), (85, 8), (100, 7), (115, 6), (130, 5), (165, 4), (175, 3), (190, 2), (225, 1), (245, 0))
+
+
+def _lame_vbr_quality(bitrate: int) -> int:
+    """Target kbps -> the highest-quality LAME -V level whose typical average fits within it."""
+    level = 9
+    for kbps, v in _LAME_VBR:
+        if kbps <= bitrate:
+            level = v
+    return level
+
+
 def build_command(ffmpeg: str, src: Path, dst: Path, job: ConversionJob, *, with_cover: bool = True) -> list[str]:
     fmt = OUTPUT_FORMATS[job.out_format]
     encoder = pick_encoder(fmt, ffmpeg, job.bit_depth)
@@ -75,6 +92,8 @@ def build_command(ffmpeg: str, src: Path, dst: Path, job: ConversionJob, *, with
     if job.out_format == "ogg":
         # libvorbis is best (and most robust) in VBR quality mode; map kbps -> -q:a.
         cmd += ["-q:a", str(_vorbis_quality(job.bitrate))]
+    elif job.out_format == "mp3" and job.vbr:
+        cmd += ["-q:a", str(_lame_vbr_quality(job.bitrate))]
     elif not fmt.lossless:
         cmd += ["-b:a", f"{min(int(job.bitrate), fmt.max_bitrate or 10**6)}k"]
     if job.sample_rate and job.out_format != "opus":  # libopus always runs at 48 kHz

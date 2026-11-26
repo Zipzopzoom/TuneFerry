@@ -57,3 +57,48 @@ def test_capped_sample_rate(src, limit, expected):
 def test_normalize_tags_numbers_and_aliases():
     tags = normalize_tags({"TRACKNUMBER": ["03/12"], "Album Artist": ["X"], "DATE": ["1999-05-01"], "discnumber": "2"})
     assert tags == {"track": 3, "tracktotal": 12, "disc": 2, "albumartist": "X", "date": "1999-05-01", "year": "1999"}
+
+
+def test_mp3_vbr_only_applies_to_mp3_output():
+    info = TrackInfo("ape", sample_rate=44100, bits_per_sample=16)
+    job = plan(info, supported_formats=["mp3"], target_format="mp3", mp3_mode="vbr", bitrate=192)
+    assert job.vbr and job.signature().endswith(":vbr")
+    assert not plan(info, supported_formats=[], target_format="aac", mp3_mode="vbr").vbr
+
+
+def test_lame_vbr_levels():
+    from dapsync.converter import _lame_vbr_quality
+
+    assert [_lame_vbr_quality(b) for b in (32, 128, 192, 224, 256, 320)] == [9, 6, 2, 2, 0, 0]
+
+
+@pytest.mark.parametrize(
+    "src_kbps, mode, expect",
+    [
+        (320, "unsupported", "mp3"),  # above target -> re-encoded, format kept
+        (205, "unsupported", None),  # within 10% tolerance -> copied
+        (192, "unsupported", None),
+        (None, "unsupported", None),  # unknown bitrate -> copied
+        (320, "all", "mp3"),  # overrides avoid_lossy_transcode
+        (320, "copy", None),
+    ],
+)
+def test_reencode_above_bitrate(src_kbps, mode, expect):
+    info = TrackInfo("mp3", sample_rate=44100, bitrate=src_kbps)
+    job = plan(info, mode=mode, supported_formats=["mp3"], target_format="mp3", bitrate=192,
+               reencode_above_bitrate=True)
+    assert (job.out_format if job else None) == expect
+    if job:
+        assert job.bitrate == 192
+
+
+def test_reencode_above_bitrate_is_opt_in_and_ignores_lossless():
+    assert plan(TrackInfo("mp3", bitrate=320), supported_formats=["mp3"], bitrate=192) is None
+    flac = TrackInfo("flac", sample_rate=44100, bits_per_sample=16, bitrate=900)
+    assert plan(flac, supported_formats=["flac"], bitrate=192, reencode_above_bitrate=True) is None
+
+
+def test_reencode_keeps_supported_source_format():
+    info = TrackInfo("aac", sample_rate=44100, bitrate=256)
+    job = plan(info, supported_formats=["mp3", "aac"], target_format="mp3", bitrate=128, reencode_above_bitrate=True)
+    assert job.out_format == "aac"
