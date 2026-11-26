@@ -236,3 +236,25 @@ def test_reencode_above_bitrate_shrinks_supported_mp3(library, tmp_path):
     p.conversion.reencode_above_bitrate = True
     assert SyncEngine(p).run().converted == 1  # copied file is replaced by the re-encode
     assert abs(_mp3_bitrate(out) - 64) <= 2
+
+
+def test_skip_singles(library, tmp_path):
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst, delete_orphans=True)
+    p.conversion.max_sample_rate = 48000
+    SyncEngine(p).run()
+    assert (dst / "AC-DC/Live/03 Thunder - Struck.mp3").exists()
+
+    p.skip_singles = True
+    plan = SyncEngine(p).build_plan()
+    singles = sorted(a.source_rel for a in plan.actions if a.reason.startswith("single"))
+    assert singles == ["misc/hires.flac", "misc/song.mp3", "misc/untagged.ogg"]
+
+    result = SyncEngine(p).run()
+    assert result.failed == 0, result.errors
+    # Only the two-track album remains; singles from the first sync were removed as orphans.
+    assert [f for f in files(dst) if not f.endswith(".jpg")] == [
+        "Pink Floyd/1971 - Meddle/01 One of These Days.flac",
+        "Pink Floyd/1971 - Meddle/02 A Pillow of Winds.flac",
+    ]

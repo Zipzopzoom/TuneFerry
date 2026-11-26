@@ -239,6 +239,29 @@ def _matches(patterns: list[str], rel: str, name: str) -> bool:
     return any(fnmatch.fnmatchcase(rel_f, p.casefold()) or fnmatch.fnmatchcase(name_f, p.casefold()) for p in patterns)
 
 
+def _album_key(info: TrackInfo, rel: str) -> tuple[str, str] | None:
+    """Identify the album a track belongs to, or None if it has no album tag.
+
+    Albums are told apart by album artist; without one, by source folder, so a
+    compilation without an album artist is not split up by its per-track artists.
+    """
+    album = str(info.tags.get("album") or "").strip()
+    if not album:
+        return None
+    albumartist = str(info.tags.get("albumartist") or "").strip()
+    return album.casefold(), albumartist.casefold() if albumartist else "dir:" + str(PurePosixPath(rel).parent)
+
+
+def find_singles(tracks: list[tuple[str, TrackInfo]]) -> set[str]:
+    """Source paths of tracks that are the only one of their album (or have no album tag)."""
+    keys = {rel: _album_key(info, rel) for rel, info in tracks}
+    counts: dict[tuple[str, str], int] = defaultdict(int)
+    for key in keys.values():
+        if key is not None:
+            counts[key] += 1
+    return {rel for rel, key in keys.items() if key is None or counts[key] == 1}
+
+
 def _dedupe(target_rel: str, taken: set[str]) -> str:
     if target_rel.casefold() not in taken:
         return target_rel
@@ -328,8 +351,14 @@ class SyncEngine:
         taken: set[str] = set()
         target_dirs: dict[str, set[str]] = defaultdict(set)
         tpl_kwargs = {"ascii_only": p.ascii_only, "max_component_bytes": p.max_component_bytes}
+        singles = find_singles([(rel, info) for (_, rel, _), info in zip(audio_files, infos)]) if p.skip_singles else set()
 
         for (path, rel, st), info in zip(audio_files, infos):
+            if rel in singles:
+                # Not part of the plan's targets, so a copy from an earlier sync counts as an orphan.
+                reason = "single (only track of its album)" if info.tags.get("album") else "single (no album tag)"
+                plan.actions.append(Action(ActionKind.SKIP, "", path, rel, reason, size=st.st_size, mtime_ns=st.st_mtime_ns))
+                continue
             if info.error:
                 plan.warnings.append(f"{rel}: could not read tags ({info.error}), using file name")
             job, reason = plan_conversion(info, p.conversion)

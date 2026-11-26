@@ -227,6 +227,12 @@ class MainWindow(QMainWindow):
         self.exclude_edit = QLineEdit()
         self.exclude_edit.setToolTip("Comma separated patterns (relative paths or names), e.g. Podcasts/*, *live*")
         form.addRow("Exclude:", self.exclude_edit)
+        self.skip_singles_cb = QCheckBox("Skip singles (tracks that are the only track of their album)")
+        self.skip_singles_cb.setToolTip(
+            "Albums are matched by album + album artist tags (or album + folder without an album artist). "
+            "Tracks without an album tag count as singles."
+        )
+        form.addRow("", self.skip_singles_cb)
         layout.addWidget(box)
         layout.addStretch(1)
         return w
@@ -404,6 +410,7 @@ class MainWindow(QMainWindow):
         self.ascii_cb.setChecked(p.ascii_only)
         self.extras_edit.setText(", ".join(p.extras))
         self.exclude_edit.setText(", ".join(p.exclude))
+        self.skip_singles_cb.setChecked(p.skip_singles)
         c = p.conversion
         self._select_data(self.mode_combo, c.mode)
         self._select_data(self.format_combo, c.target_format)
@@ -430,6 +437,7 @@ class MainWindow(QMainWindow):
         p.ascii_only = self.ascii_cb.isChecked()
         p.extras = _csv(self.extras_edit.text())
         p.exclude = _csv(self.exclude_edit.text())
+        p.skip_singles = self.skip_singles_cb.isChecked()
         c = p.conversion
         c.mode = self.mode_combo.currentData()
         c.target_format = self.format_combo.currentData()

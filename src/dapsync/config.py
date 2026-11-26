@@ -59,6 +59,8 @@ class Profile:
     extras: list[str] = field(default_factory=lambda: list(DEFAULT_EXTRAS))
     exclude: list[str] = field(default_factory=list)
     delete_orphans: bool = False
+    # Leave out tracks that are the only track of their album in the source library.
+    skip_singles: bool = False
     ascii_only: bool = False
     max_component_bytes: int = 255
     # Write to a temp file and rename. Disable for MTP/gvfs mounts that cannot rename.

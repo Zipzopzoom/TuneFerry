@@ -102,3 +102,21 @@ def test_reencode_keeps_supported_source_format():
     info = TrackInfo("aac", sample_rate=44100, bitrate=256)
     job = plan(info, supported_formats=["mp3", "aac"], target_format="mp3", bitrate=128, reencode_above_bitrate=True)
     assert job.out_format == "aac"
+
+
+def test_find_singles():
+    from dapsync.sync import find_singles
+
+    def t(**tags):
+        return TrackInfo("mp3", tags=tags)
+
+    tracks = [
+        ("Floyd/Meddle/1.mp3", t(album="Meddle", albumartist="Pink Floyd")),
+        ("Floyd/Meddle/2.mp3", t(album="meddle", albumartist="pink floyd")),  # case-insensitive
+        ("Comp/Hits/1.mp3", t(album="Hits", artist="A")),  # no album artist: grouped by folder
+        ("Comp/Hits/2.mp3", t(album="Hits", artist="B")),
+        ("Other/Hits/1.mp3", t(album="Hits", artist="C")),  # same album name, other folder
+        ("Loose/single.mp3", t(album="Single", albumartist="X")),
+        ("Loose/untagged.mp3", t()),
+    ]
+    assert find_singles(tracks) == {"Other/Hits/1.mp3", "Loose/single.mp3", "Loose/untagged.mp3"}

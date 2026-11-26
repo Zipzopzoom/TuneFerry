@@ -46,6 +46,10 @@ dapsync sync -p fiio
 
 1. The source is scanned for audio files (hidden files and macOS `._*` files are ignored,
    plus anything matching the profile's `exclude` patterns).
+   With `skip_singles` (`--skip-singles`), tracks that are the only track of their album
+   are left out too. Albums are matched by album + album artist tags (album + folder when
+   there is no album artist, so compilations stay together). Tracks without an album tag
+   count as singles. With `delete_orphans`, singles copied by an earlier sync are removed.
 2. Tags are read (cached between runs, so rescans of large libraries are fast).
 3. For each track, the conversion rules decide **copy** or **convert**, and the template
    produces the target path.
