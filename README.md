@@ -75,6 +75,27 @@ device, Ctrl+C) never leaves half-written tracks. Folder artwork (`cover.jpg`,
 Changing conversion settings (bitrate, MP3 CBR/VBR, sample rate, bit depth) re-converts
 the affected files on the next sync. Use `--force` to re-transfer everything.
 
+## Space check
+
+Every plan (dry run or real sync) ends with a size summary, also shown above the plan in
+the GUI, where a "Size" column lists each file's size on the target:
+
+```
+Source: 36.7 GiB · On target after sync: ~27.1 GiB (±1%) · Needs 27.6 GiB, 31.2 GiB free
+```
+
+* Copied files are exact. Converted files are estimated from duration × bitrate plus the
+  embedded cover art: CBR MP3 within about 1% per file. VBR MP3, Vorbis, Opus and AAC vary
+  per file with the music, but the total is within a few percent. Lossless conversions are
+  estimated from the source's compression ratio (within about 15%).
+* "Needs" is the additional space at the peak of the sync. It counts files rounded up to
+  the device's allocation unit (often 128 KiB on exFAT cards), new folders, space freed by
+  replaced or deleted files, and old files that stay until their replacement is renamed
+  over them (atomic writes).
+* If the plan clearly does not fit, a real sync stops before writing anything. Use
+  `--ignore-space-check` (the GUI asks) to sync anyway; files that no longer fit then fail.
+  When it only might not fit, a warning is shown.
+
 ## Conversion
 
 | Mode          | Behaviour |

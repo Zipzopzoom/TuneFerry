@@ -7,6 +7,7 @@ import fnmatch
 import json
 import logging
 import os
+import stat
 import threading
 import uuid
 from collections import defaultdict
@@ -27,6 +28,7 @@ from .converter import (
 )
 from .formats import EXTENSION_FORMATS, OUTPUT_FORMATS, find_ffmpeg, is_lossless, pick_encoder
 from .metadata import TagCache, TrackInfo, matching_tag_filter
+from .space import SpaceEstimate, estimate_output_size, estimate_space
 from .naming import TemplateError, build_values, render_template, sanitize_component
 
 log = logging.getLogger(__name__)
@@ -40,6 +42,10 @@ MANIFEST_SAVE_EVERY = 20
 
 class SyncError(RuntimeError):
     """A problem that prevents the sync from starting."""
+
+
+class InsufficientSpace(SyncError):
+    """The target clearly does not have room for the planned transfers."""
 
 
 class ActionKind(str, Enum):
@@ -60,6 +66,9 @@ class Action:
     tags: dict = field(default_factory=dict)
     size: int = 0
     mtime_ns: int = 0
+    est_size: int = 0  # expected size of the written file (exact for copies)
+    est_uncertainty: float = 0.0  # relative
+    existing_size: int | None = None  # size of the file currently at the target path
 
 
 @dataclass
@@ -69,6 +78,7 @@ class Plan:
     actions: list[Action] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     ffmpeg: str | None = None
+    space: SpaceEstimate | None = None
 
     def count(self, kind: ActionKind) -> int:
         return sum(1 for a in self.actions if a.kind is kind)
@@ -262,6 +272,15 @@ def find_singles(tracks: list[tuple[str, TrackInfo]]) -> set[str]:
     return {rel for rel, key in keys.items() if key is None or counts[key] == 1}
 
 
+def _file_size(path: Path) -> int | None:
+    """Size of an existing regular file, None if there is none."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_size if stat.S_ISREG(st.st_mode) else None
+
+
 def _dedupe(target_rel: str, taken: set[str]) -> str:
     if target_rel.casefold() not in taken:
         return target_rel
@@ -288,6 +307,7 @@ class SyncEngine:
         reporter: Callable[[Event], None] | None = None,
         cancel: threading.Event | None = None,
         tag_cache: TagCache | None = None,
+        ignore_space: bool = False,
     ):
         self.profile = profile
         self.dry_run = dry_run
@@ -296,6 +316,7 @@ class SyncEngine:
         self.reporter = reporter or (lambda e: None)
         self.cancel = cancel or threading.Event()
         self.tag_cache = tag_cache
+        self.ignore_space = ignore_space
         self.manifest: Manifest | None = None
 
     # ------------------------------------------------------------------ helpers
@@ -393,6 +414,10 @@ class SyncEngine:
                 target_dirs[str(PurePosixPath(rel).parent)].add(parent)
             kind = ActionKind.CONVERT if job else ActionKind.COPY
             action = Action(kind, deduped, path, rel, reason, job, info.tags, st.st_size, st.st_mtime_ns)
+            if job:
+                action.est_size, action.est_uncertainty = estimate_output_size(info, job, st.st_size)
+            else:
+                action.est_size = st.st_size
             plan.actions.append(self._check_target(action, target_root))
 
         # Folder artwork and other extra files follow their album to the target folder.
@@ -405,6 +430,7 @@ class SyncEngine:
                         continue
                     taken.add(target_rel.casefold())
                     action = Action(ActionKind.COPY, target_rel, path, rel, "extra file", None, {}, st.st_size, st.st_mtime_ns)
+                    action.est_size = st.st_size
                     plan.actions.append(self._check_target(action, target_root))
 
         if p.delete_orphans:
@@ -415,7 +441,9 @@ class SyncEngine:
                 )
             for key in sorted(self.manifest.entries):
                 if key.casefold() not in taken:
-                    plan.actions.append(Action(ActionKind.DELETE, key, reason="no longer in source/plan"))
+                    action = Action(ActionKind.DELETE, key, reason="no longer in source/plan")
+                    action.existing_size = _file_size(target_root / key)
+                    plan.actions.append(action)
 
         if any(a.kind is ActionKind.CONVERT for a in plan.actions):
             if not plan.ffmpeg:
@@ -432,9 +460,13 @@ class SyncEngine:
                             raise SyncError(msg)
                         plan.warnings.append(msg)
 
+        plan.space = estimate_space(plan, workers=self._workers(), atomic_writes=p.atomic_writes)
+        if plan.space.status == "tight":
+            plan.warnings.append(f"the target may run out of space: {plan.space.summary()}")
         for w in plan.warnings:
             self._log(w, logging.WARNING)
         self._log(f"Plan: {plan.summary()}")
+        self._log(plan.space.summary())
         return plan
 
     def _scan(self, root: Path):
@@ -501,11 +533,12 @@ class SyncEngine:
 
     def _check_target(self, action: Action, target_root: Path) -> Action:
         assert self.manifest is not None
+        dst = target_root / action.target_rel
+        action.existing_size = _file_size(dst)
         if self.force:
             action.reason = f"forced; {action.reason}"
             return action
-        dst = target_root / action.target_rel
-        if not dst.exists():
+        if action.existing_size is None:
             action.reason = f"new; {action.reason}"
             return action
         entry = self.manifest.lookup(action.target_rel)
@@ -528,6 +561,8 @@ class SyncEngine:
     # ------------------------------------------------------------------ execution
 
     def execute(self, plan: Plan) -> SyncResult:
+        if not self.dry_run and not self.ignore_space and plan.space and plan.space.status == "short":
+            raise InsufficientSpace(f"not enough space on the target. {plan.space.summary()}")
         result = SyncResult(dry_run=self.dry_run)
         result.skipped = plan.count(ActionKind.SKIP)
         deletes = [a for a in plan.actions if a.kind is ActionKind.DELETE]

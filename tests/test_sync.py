@@ -281,3 +281,44 @@ def test_exclude_tags(library, tmp_path):
     assert not any(r.startswith("single") for s, r in reasons.items() if s.startswith("rips/floyd"))
     targets = [a.target_rel for a in plan.actions if a.kind is not ActionKind.SKIP]
     assert not any("Jingle" in t or "Thunder" in t for t in targets)
+
+
+def test_space_estimate_and_preflight(library, tmp_path, monkeypatch):
+    import dapsync.space as space
+    from dapsync.sync import InsufficientSpace
+
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst)
+    p.conversion.max_sample_rate = 48000
+    plan = SyncEngine(p).build_plan()
+    est = plan.space
+    sources = [a for a in plan.actions if a.target_rel]
+    assert est.source_bytes == sum(a.size for a in sources)
+    copies = [a for a in plan.actions if a.kind is ActionKind.COPY]
+    assert all(a.est_size == a.size for a in copies)  # copies are exact
+    assert est.needed_bytes >= est.write_bytes > 0 and est.status == "ok"
+
+    # Estimates are close to what is actually written.
+    result = SyncEngine(p).run()
+    written = sum(f.stat().st_size for f in dst.rglob("*") if f.is_file() and f.name != Manifest.FILENAME)
+    assert written == pytest.approx(est.target_bytes, rel=0.15)
+    assert result.failed == 0
+
+    # Up to date: nothing to write; replaced files count as freed space.
+    again = SyncEngine(p).build_plan().space
+    assert again.write_bytes == 0 and again.target_bytes == pytest.approx(written, rel=0.001)
+    forced = SyncEngine(p, force=True).build_plan().space
+    assert forced.freed_bytes > 0
+
+    # A full device stops a real sync before anything is written, unless overridden.
+    monkeypatch.setattr(space, "disk_info", lambda path: (1000, 4096))
+    full = tmp_path / "full"
+    full.mkdir()
+    p2 = make_profile(library, full)
+    with pytest.raises(InsufficientSpace):
+        SyncEngine(p2).run()
+    assert files(full) == []
+    assert SyncEngine(p2, dry_run=True).run().failed == 0  # dry runs only report
+    plan = SyncEngine(p2).build_plan()
+    assert plan.space.status == "short" and "NOT ENOUGH SPACE" in plan.space.summary()

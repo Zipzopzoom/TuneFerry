@@ -46,6 +46,10 @@ class TrackInfo:
     # ``tags`` keeps only the first, which is what naming templates use.
     multi_values: dict[str, list[str]] = field(default_factory=dict)
     bitrate: int | None = None  # kbps (average for VBR), as reported by mutagen
+    channels: int | None = None
+    # Bytes that are not audio (embedded cover art, tags, container index): carried over
+    # into converted files, so needed for size estimates. Approximate.
+    meta_bytes: int = 0
     error: str | None = None
 
     def to_json(self) -> dict:
@@ -230,6 +234,7 @@ def read_track_info(path: Path) -> TrackInfo:
         return TrackInfo(format=detect_format(None, path), error="unrecognised file")
     info = getattr(audio, "info", None)
     bits = getattr(info, "bits_per_sample", None) or None
+    bitrate = (getattr(info, "bitrate", 0) or 0) // 1000 or None
     return TrackInfo(
         format=detect_format(audio, path),
         tags=normalize_tags(audio.tags),
@@ -237,14 +242,41 @@ def read_track_info(path: Path) -> TrackInfo:
         bits_per_sample=bits,
         duration=getattr(info, "length", None),
         multi_values=multi_tag_values(audio.tags),
-        bitrate=(getattr(info, "bitrate", 0) or 0) // 1000 or None,
+        bitrate=bitrate,
+        channels=getattr(info, "channels", None) or None,
+        meta_bytes=_meta_bytes(audio, path),
     )
+
+
+def _meta_bytes(audio, path: Path) -> int:
+    """Size of the embedded cover art plus a nominal allowance for text tags.
+
+    Measured directly: inferring it as "file size minus duration x bitrate" is badly off
+    for MP4 files whose header states a nominal bitrate below the real one.
+    """
+    tags_allowance = 4096
+    pictures = getattr(audio, "pictures", None)  # FLAC
+    if pictures is not None:
+        return sum(len(p.data) for p in pictures) + tags_allowance
+    kind = type(audio).__name__
+    if kind not in ("MP3", "EasyMP3", "MP4", "EasyMP4"):
+        return tags_allowance
+    try:
+        raw = mutagen.File(path)  # the "easy" interface hides pictures
+        tags = raw.tags if raw is not None else None
+    except Exception:
+        return tags_allowance
+    if tags is None:
+        return tags_allowance
+    if hasattr(tags, "getall"):  # ID3
+        return sum(len(p.data) for p in tags.getall("APIC")) + tags_allowance
+    return sum(len(bytes(c)) for c in tags.get("covr", [])) + tags_allowance  # MP4
 
 
 class TagCache:
     """Persistent cache of TrackInfo keyed by path, invalidated by size+mtime."""
 
-    VERSION = 3  # 2: TrackInfo.bitrate, 3: TrackInfo.multi_values
+    VERSION = 4  # 2: bitrate, 3: multi_values, 4: channels + meta_bytes
 
     def __init__(self, path: Path | None = None):
         self.path = path or (user_cache_dir() / "tagcache.json")

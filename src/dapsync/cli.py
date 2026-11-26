@@ -14,7 +14,7 @@ from .config import CONVERSION_MODES, MP3_MODES, Profile, ProfileStore, load_pro
 from .formats import OUTPUT_FORMATS, SOURCE_FORMATS, available_encoders, find_ffmpeg, pick_encoder
 from .metadata import TagCache
 from .naming import FIELDS, SAMPLE_VALUES, TEMPLATE_PRESETS, TemplateError, render_template
-from .sync import ActionKind, Event, SyncEngine, SyncError
+from .sync import ActionKind, Event, InsufficientSpace, SyncEngine, SyncError
 
 EXIT_OK, EXIT_FAILURES, EXIT_USAGE, EXIT_CANCELLED = 0, 1, 2, 130
 
@@ -158,8 +158,11 @@ def cmd_sync(args: argparse.Namespace, store: ProfileStore) -> int:
             reporter=reporter,
             cancel=cancel,
             tag_cache=None if args.no_cache else TagCache(),
+            ignore_space=args.ignore_space_check,
         )
         plan = engine.build_plan()
+        if verbosity == 0 and plan.space:  # at -v and above it was already logged
+            print(plan.space.summary())
         if args.dry_run and args.verbose >= 2:
             for a in plan.actions:
                 if a.kind is ActionKind.SKIP:
@@ -169,6 +172,8 @@ def cmd_sync(args: argparse.Namespace, store: ProfileStore) -> int:
         result = engine.execute(plan)
     except SyncError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        if isinstance(exc, InsufficientSpace):
+            print("Free up space, sync less (filters, lower bitrate), or use --ignore-space-check.", file=sys.stderr)
         return EXIT_CANCELLED if cancel.is_set() else EXIT_USAGE
     finally:
         signal.signal(signal.SIGINT, previous)
@@ -291,6 +296,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_profile_options(p)
     p.add_argument("-n", "--dry-run", action="store_true", help="show what would happen, change nothing")
     p.add_argument("--force", action="store_true", help="re-transfer files even if up to date")
+    p.add_argument("--ignore-space-check", action="store_true",
+                   help="sync even if the estimated size does not fit on the target")
     p.add_argument("--mkdir", action="store_true", help="create the target folder if missing")
     p.add_argument("--no-cache", action="store_true", help="do not use the tag cache")
     p.add_argument("--save-as", metavar="NAME", help="save the effective settings as a profile")

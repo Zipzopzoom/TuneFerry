@@ -44,7 +44,8 @@ from .config import CONVERSION_MODES, MP3_MODES, Profile, ProfileStore, load_pro
 from .formats import OUTPUT_FORMATS, SOURCE_FORMATS, find_ffmpeg
 from .metadata import TAG_FILTER_FIELDS, TagCache
 from .naming import FIELDS, SAMPLE_VALUES, TEMPLATE_PRESETS, TemplateError, render_template
-from .sync import ActionKind, Event, Plan, SyncEngine, SyncError, SyncResult
+from .space import format_size
+from .sync import ActionKind, Event, InsufficientSpace, Plan, SyncEngine, SyncError, SyncResult
 
 SAMPLE_RATES = [None, 44100, 48000, 88200, 96000, 176400, 192000]
 BIT_DEPTHS = [None, 16, 24]
@@ -59,8 +60,9 @@ class SyncWorker(QObject):
     event = Signal(object)
     planned = Signal(object)
     finished = Signal(object, str)  # SyncResult | None, error message
+    out_of_space = Signal(str)  # the plan does not fit; the user may retry with ignore_space
 
-    def __init__(self, profile: Profile, dry_run: bool, force: bool, create_target: bool):
+    def __init__(self, profile: Profile, dry_run: bool, force: bool, create_target: bool, ignore_space: bool = False):
         super().__init__()
         self.cancel = threading.Event()
         self.engine = SyncEngine(
@@ -71,6 +73,7 @@ class SyncWorker(QObject):
             reporter=self.event.emit,
             cancel=self.cancel,
             tag_cache=TagCache(),
+            ignore_space=ignore_space,
         )
 
     def run(self) -> None:
@@ -79,6 +82,9 @@ class SyncWorker(QObject):
             self.planned.emit(plan)
             result = self.engine.execute(plan)
             self.finished.emit(result, "")
+        except InsufficientSpace as exc:
+            self.out_of_space.emit(str(exc))
+            self.finished.emit(None, "")
         except SyncError as exc:
             self.finished.emit(None, str(exc))
         except Exception as exc:  # never let the worker thread die silently
@@ -330,13 +336,18 @@ class MainWindow(QMainWindow):
     def _build_results_tab(self) -> QWidget:
         splitter = QSplitter(Qt.Vertical)
         self.plan_tree = QTreeWidget()
-        self.plan_tree.setHeaderLabels(["Action", "Target", "Reason", "Source"])
+        self.plan_tree.setHeaderLabels(["Action", "Target", "Size", "Reason", "Source"])
         self.plan_tree.setRootIsDecorated(False)
         self.plan_tree.setUniformRowHeights(True)
         self.plan_tree.header().setSectionResizeMode(QHeaderView.Interactive)
         self.plan_tree.setColumnWidth(0, 80)
         self.plan_tree.setColumnWidth(1, 380)
-        self.plan_tree.setColumnWidth(2, 220)
+        self.plan_tree.setColumnWidth(2, 90)
+        self.plan_tree.setColumnWidth(3, 220)
+        self.plan_tree.headerItem().setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
+        self.plan_tree.headerItem().setToolTip(
+            2, "Size on the target: exact for copies, estimated (~) for conversions, negative for deletions"
+        )
         self._last_plan: Plan | None = None
 
         # Filter bar: one toggle per action kind (with counts) plus a free-text filter.
@@ -363,6 +374,10 @@ class MainWindow(QMainWindow):
         tl = QVBoxLayout(top)
         tl.setContentsMargins(0, 0, 0, 0)
         tl.addLayout(filters)
+        self.space_label = QLabel()
+        self.space_label.setWordWrap(True)
+        self.space_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        tl.addWidget(self.space_label)
         tl.addWidget(self.plan_tree)
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
@@ -543,25 +558,27 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ running
 
-    def _start(self, dry_run: bool) -> None:
+    def _start(self, dry_run: bool, ignore_space: bool = False) -> None:
         profile = self._collect_profile()
         errors = profile.validate()
         if errors:
             QMessageBox.warning(self, "Cannot start", "\n".join(errors))
             return
         self.plan_tree.clear()
+        self.space_label.clear()
         self.log_view.clear()
         self.progress.setRange(0, 0)
         self.tabs.setCurrentIndex(self.tabs.count() - 1)
         self._set_running(True)
 
         self.thread = QThread(self)
-        self.worker = SyncWorker(profile, dry_run, self.force_cb.isChecked(), self.mkdir_cb.isChecked())
+        self.worker = SyncWorker(profile, dry_run, self.force_cb.isChecked(), self.mkdir_cb.isChecked(), ignore_space)
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.event.connect(self._on_event)
         self.worker.planned.connect(self._on_planned)
         self.worker.finished.connect(self._on_finished)
+        self.worker.out_of_space.connect(self._on_out_of_space)
         self.worker.finished.connect(self.thread.quit)
         self.thread.finished.connect(self.worker.deleteLater)
         self.thread.finished.connect(self.thread.deleteLater)
@@ -605,11 +622,38 @@ class MainWindow(QMainWindow):
             cb.setText(f"{kind.value} ({sum(1 for a in actions if a.kind is kind)})")
         items = []
         for a in actions:
-            item = QTreeWidgetItem([a.kind.value, a.target_rel, a.reason, a.source_rel])
+            item = QTreeWidgetItem([a.kind.value, a.target_rel, self._size_text(a), a.reason, a.source_rel])
             item.setData(0, Qt.UserRole, a.kind.value)
+            item.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
             items.append(item)
         self.plan_tree.addTopLevelItems(items)
+        self._show_space(plan)
         self._apply_plan_filter()
+
+    @staticmethod
+    def _size_text(a) -> str:
+        if a.kind is ActionKind.DELETE:
+            return format_size(-a.existing_size) if a.existing_size else ""
+        if not a.target_rel:  # filtered out, nothing written
+            return ""
+        if a.kind is ActionKind.SKIP:
+            return format_size(a.existing_size) if a.existing_size is not None else ""
+        return ("~" if a.kind is ActionKind.CONVERT else "") + format_size(a.est_size)
+
+    def _show_space(self, plan: Plan | None) -> None:
+        space = plan.space if plan else None
+        if space is None:
+            self.space_label.clear()
+            return
+        color = {"short": "#c0392b", "tight": "#d35400"}.get(space.status)
+        text = space.summary()
+        self.space_label.setText(f'<b style="color:{color}">{text}</b>' if color else text)
+        self.space_label.setToolTip(
+            f"Data to write: {format_size(space.write_bytes)} (in whole {format_size(space.cluster)} "
+            f"allocation units)\nFreed by replaced/deleted files: {format_size(space.freed_bytes)}\n"
+            f"Temporary files during the sync: {format_size(space.headroom_bytes)}\n"
+            f"Estimate uncertainty: ±{format_size(space.uncertainty_bytes)}"
+        )
 
     def _apply_plan_filter(self) -> None:
         kinds = {k.value for k, cb in self.kind_filters.items() if cb.isChecked()}
@@ -620,12 +664,30 @@ class MainWindow(QMainWindow):
         for i in range(total):
             item = self.plan_tree.topLevelItem(i)
             visible = item.data(0, Qt.UserRole) in kinds and (
-                not needle or any(needle in item.text(col).casefold() for col in (1, 2, 3))
+                not needle or any(needle in item.text(col).casefold() for col in (1, 3, 4))
             )
             item.setHidden(not visible)
             shown += visible
         self.plan_tree.setUpdatesEnabled(True)
         self.plan_count_label.setText(f"{shown} of {total}" if total else "")
+
+    def _on_out_of_space(self, message: str) -> None:
+        self.status.setText("Not enough space on the target")
+        self.log_view.appendPlainText(f"ERROR: {message}")
+        # Run after the worker has finished and the UI is idle again.
+        QTimer.singleShot(0, lambda: self._ask_sync_anyway(message))
+
+    def _ask_sync_anyway(self, message: str) -> None:
+        answer = QMessageBox.warning(
+            self,
+            "Not enough space",
+            message.replace(" · ", "\n") + "\n\nThe size is an estimate. Sync anyway? "
+            "Files that do not fit will fail once the device is full.",
+            QMessageBox.Yes | QMessageBox.Cancel,
+            QMessageBox.Cancel,
+        )
+        if answer == QMessageBox.Yes:
+            self._start(dry_run=False, ignore_space=True)
 
     def _on_finished(self, result: SyncResult | None, error: str) -> None:
         self._set_running(False)
