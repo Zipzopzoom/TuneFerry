@@ -1,12 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=DapSync
+Name=TuneFerry
 GenericName=Music Sync
 Comment=Synchronize and convert a music library to a digital audio player
-Exec=@LAUNCHER@ gui
-Icon=dapsync
+Exec=tuneferry-gui
+Icon=io.github.zipzopzoom.TuneFerry
 Terminal=false
 Categories=AudioVideo;Audio;
 Keywords=music;sync;DAP;player;convert;ffmpeg;
 StartupNotify=true
-StartupWMClass=dapsync

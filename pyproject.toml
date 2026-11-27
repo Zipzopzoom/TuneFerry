@@ -3,7 +3,7 @@ requires = ["setuptools>=77", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "dapsync"
+name = "tuneferry"
 dynamic = ["version"]  # from the git tag (vYEAR.MONTH.PATCH), via setuptools-scm
 description = "Synchronize and convert a music library to a digital audio player (DAP). Hobby project: all code was written by AI (Claude), not by the publisher."
 readme = "README.md"
@@ -22,19 +22,19 @@ gui = ["PySide6>=6.5"]
 dev = ["pytest>=8"]
 
 [project.scripts]
-dapsync = "dapsync.cli:main"
+tuneferry = "tuneferry.cli:main"
 
 [project.gui-scripts]
-dapsync-gui = "dapsync.gui:main"
+tuneferry-gui = "tuneferry.gui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools_scm]
-version_file = "src/dapsync/_version.py"
+version_file = "src/tuneferry/_version.py"
 
 [tool.setuptools.package-data]
-dapsync = ["resources/*"]
+tuneferry = ["resources/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

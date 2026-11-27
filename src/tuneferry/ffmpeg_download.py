@@ -1,6 +1,6 @@
 """Optional download of a ready-made ffmpeg build, only when the user asks for it.
 
-DapSync does not ship ffmpeg. Where it is missing, DapSync can fetch a pinned static build
+TuneFerry does not ship ffmpeg. Where it is missing, TuneFerry can fetch a pinned static build
 directly from the publisher of that build (checked against a known sha256) and keep it in
 the user's data folder. The build's license and source code are provided by its publisher.
 """
@@ -49,7 +49,7 @@ class FFmpegSource:
         return (
             f"ffmpeg {self.version} (about {self.size_mb} MB) from {self.publisher}\n"
             f"{self.url}\n"
-            f"License: {self.license}. DapSync does not include ffmpeg; this build and its "
+            f"License: {self.license}. TuneFerry does not include ffmpeg; this build and its "
             f"source code are provided by its publisher: {self.source_code}"
         )
 
@@ -87,7 +87,7 @@ def _platform_key() -> tuple[str, str]:
 
 
 def download_source() -> FFmpegSource | None:
-    """The ffmpeg build DapSync can download on this platform (None on Linux: use the package manager)."""
+    """The ffmpeg build TuneFerry can download on this platform (None on Linux: use the package manager)."""
     return SOURCES.get(_platform_key())
 
 
@@ -100,7 +100,7 @@ def _binary_path() -> Path:
 
 
 def installed_ffmpeg() -> str | None:
-    """Path of an ffmpeg that DapSync downloaded earlier, if any."""
+    """Path of an ffmpeg that TuneFerry downloaded earlier, if any."""
     path = _binary_path()
     return str(path) if path.is_file() else None
 
@@ -137,7 +137,7 @@ def _fetch(source: FFmpegSource, data, progress, cancel) -> None:
         from . import __version__
 
         # Some servers reject Python's default user agent.
-        request = urllib.request.Request(source.url, headers={"User-Agent": f"DapSync/{__version__}"})
+        request = urllib.request.Request(source.url, headers={"User-Agent": f"TuneFerry/{__version__}"})
         with urllib.request.urlopen(request, timeout=60, context=_ssl_context()) as resp:
             total = int(resp.headers.get("Content-Length") or 0)
             while chunk := resp.read(256 * 1024):
@@ -170,7 +170,7 @@ def _install(source: FFmpegSource, data) -> Path:
     tmp.chmod(tmp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     os.replace(tmp, target)
     (target.parent / "SOURCE.txt").write_text(
-        f"ffmpeg {source.version}, downloaded by DapSync from {source.url}\n"
+        f"ffmpeg {source.version}, downloaded by TuneFerry from {source.url}\n"
         f"Publisher: {source.publisher} ({source.homepage})\n"
         f"License: {source.license}\nSource code: {source.source_code}\n",
         encoding="utf-8",

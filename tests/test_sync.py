@@ -6,9 +6,9 @@ import mutagen
 import pytest
 
 from conftest import FFMPEG
-from dapsync.cli import main
-from dapsync.config import Profile
-from dapsync.sync import ActionKind, Manifest, SyncEngine, SyncError, TargetState
+from tuneferry.cli import main
+from tuneferry.config import Profile
+from tuneferry.sync import ActionKind, Manifest, SyncEngine, SyncError, TargetState
 
 
 def make_profile(src, dst, **kw):
@@ -167,7 +167,7 @@ def test_every_output_format_at_max_bitrate(library, tmp_path, fmt):
     """Regression: libopus/libvorbis reject 320 kbps on mono input."""
     from mutagen.flac import FLAC, Picture
 
-    from dapsync.converter import extract_cover
+    from tuneferry.converter import extract_cover
 
     src = library / "rips/floyd/a.flac"
     flac = FLAC(src)
@@ -287,8 +287,8 @@ def test_exclude_tags(library, tmp_path):
 
 
 def test_space_estimate_and_preflight(library, tmp_path, monkeypatch):
-    import dapsync.space as space
-    from dapsync.sync import InsufficientSpace
+    import tuneferry.space as space
+    from tuneferry.sync import InsufficientSpace
 
     dst = tmp_path / "dap"
     dst.mkdir()
@@ -328,7 +328,7 @@ def test_space_estimate_and_preflight(library, tmp_path, monkeypatch):
 
 
 def test_plan_actions_describe_their_source(library, tmp_path):
-    from dapsync.sync import Action
+    from tuneferry.sync import Action
 
     plan = SyncEngine(make_profile(library, tmp_path / "dap"), create_target=True).build_plan()
     by_source = {a.source_rel: a for a in plan.actions}
@@ -413,7 +413,7 @@ def test_enabling_compact_tags_resyncs_mp3s(library, tmp_path):
 
 
 def test_staging_folder_is_cleaned_up(library, tmp_path):
-    from dapsync.paths import user_cache_dir
+    from tuneferry.paths import user_cache_dir
 
     dst = tmp_path / "dap"
     dst.mkdir()
@@ -422,7 +422,7 @@ def test_staging_folder_is_cleaned_up(library, tmp_path):
     result = SyncEngine(p).run()
     assert result.failed == 0 and result.converted > 0
     assert list((user_cache_dir() / "staging").iterdir()) == []
-    assert not list(dst.rglob("*.dapsync-tmp*"))
+    assert not list(dst.rglob("*.tuneferry-tmp*"))
 
 
 def test_target_states_and_explanations(library, tmp_path):

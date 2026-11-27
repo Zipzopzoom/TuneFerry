@@ -1,12 +1,12 @@
-DapSync - third-party software notices
+TuneFerry - third-party software notices
 ======================================
 
-DapSync itself is dedicated to the public domain under CC0 1.0 Universal (see LICENSE).
-The packaged versions of DapSync (Flatpak, Windows and macOS downloads) also contain the
+TuneFerry itself is dedicated to the public domain under CC0 1.0 Universal (see LICENSE).
+The packaged versions of TuneFerry (Flatpak, Windows and macOS downloads) also contain the
 following software, which keeps its own license. The license texts are in this folder.
 
-Source code: every GitHub release of DapSync has the file
-DapSync-<version>-third-party-sources.tar attached, next to the app downloads. It contains the
+Source code: every GitHub release of TuneFerry has the file
+TuneFerry-<version>-third-party-sources.tar attached, next to the app downloads. It contains the
 unmodified source code of mutagen, PySide6/Shiboken6 and the Qt modules listed below, in exactly
 the versions bundled with that release.
 
@@ -49,7 +49,7 @@ PyInstaller bootloader (Windows and macOS downloads)
   License: GPL-2.0 with the PyInstaller bootloader exception, which allows distributing the
   bundled app under any license. https://github.com/pyinstaller/pyinstaller
 
-ffmpeg is NOT included in any DapSync download. The Flatpak uses the ffmpeg of its runtime
+ffmpeg is NOT included in any TuneFerry download. The Flatpak uses the ffmpeg of its runtime
 (org.freedesktop.Platform). The Windows and macOS apps can download a ready-made ffmpeg build
 directly from its publisher when you ask them to; that build comes with its publisher's license
 (GPL-3.0) and source code offer.

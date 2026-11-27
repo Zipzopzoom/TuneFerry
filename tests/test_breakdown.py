@@ -1,8 +1,8 @@
 from pathlib import Path
 
-from dapsync.breakdown import library_breakdown
-from dapsync.converter import ConversionJob
-from dapsync.sync import Action, ActionKind, Cause, Plan, TargetState
+from tuneferry.breakdown import library_breakdown
+from tuneferry.converter import ConversionJob
+from tuneferry.sync import Action, ActionKind, Cause, Plan, TargetState
 
 
 def track(kind, fmt, cause, rate=None, bits=None, bitrate=None, job=None, target="t", state=TargetState.NEW):

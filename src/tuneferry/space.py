@@ -138,7 +138,7 @@ def format_size(n: float) -> str:
 @dataclass
 class SpaceEstimate:
     source_bytes: int = 0  # source files that are part of the sync
-    target_bytes: int = 0  # files dapsync keeps on the target after the sync
+    target_bytes: int = 0  # files tuneferry keeps on the target after the sync
     write_bytes: int = 0  # data to write, in whole allocation units
     freed_bytes: int = 0  # replaced and deleted files
     headroom_bytes: int = 0  # temporary files that exist alongside the old ones

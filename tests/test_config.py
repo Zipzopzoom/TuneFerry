@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from dapsync.config import Profile, ProfileStore, load_profile_file
+from tuneferry.config import Profile, ProfileStore, load_profile_file
 
 
 def test_roundtrip_and_store(tmp_path):

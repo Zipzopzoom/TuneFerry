@@ -1,4 +1,4 @@
-"""Entry point of the packaged (PyInstaller) DapSync app for Windows and macOS."""
+"""Entry point of the packaged (PyInstaller) TuneFerry app for Windows and macOS."""
 
 import os
 import sys
@@ -21,15 +21,15 @@ def smoke_test(report: str) -> int:
     faulthandler.enable(crash_log, all_threads=True)
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    for var in ("DAPSYNC_CONFIG_DIR", "DAPSYNC_CACHE_DIR", "DAPSYNC_DATA_DIR"):
+    for var in ("TUNEFERRY_CONFIG_DIR", "TUNEFERRY_CACHE_DIR", "TUNEFERRY_DATA_DIR"):
         os.environ[var] = tempfile.mkdtemp()
     lines, ok = [], False
     try:
         from PySide6.QtWidgets import QApplication
 
-        from dapsync import __version__, ffmpeg_download
-        from dapsync.config import ProfileStore
-        from dapsync.gui import MainWindow
+        from tuneferry import __version__, ffmpeg_download
+        from tuneferry.config import ProfileStore
+        from tuneferry.gui import MainWindow
 
         lines.append(f"version: {__version__}")
         licenses = sorted(p.name for p in (Path(sys._MEIPASS) / "licenses").rglob("*") if p.is_file())
@@ -66,6 +66,6 @@ def smoke_test(report: str) -> int:
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--smoke-test":
         os._exit(smoke_test(sys.argv[2]))  # skip Qt teardown of background threads
-    from dapsync.gui import main
+    from tuneferry.gui import main
 
     sys.exit(main())

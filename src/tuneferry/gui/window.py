@@ -100,7 +100,7 @@ class MainWindow(QMainWindow):
     def __init__(self, store: ProfileStore, initial_profile: str | None = None):
         super().__init__()
         self.store = store
-        self.settings = QSettings("dapsync", "dapsync")
+        self.settings = QSettings("tuneferry", "tuneferry")
         # The theme is an app preference (QSettings), not part of a profile.
         self._theme_mode = self.settings.value("theme", "system", str)
         if self._theme_mode not in THEME_MODES:
@@ -125,7 +125,7 @@ class MainWindow(QMainWindow):
         self._errors = 0
         self._loading = False
         self.current_name = "default"  # name of the profile shown in the form
-        self.setWindowTitle(f"DapSync {__version__}")
+        self.setWindowTitle(f"TuneFerry {__version__}")
         self.resize(1120, 760)
         self.setMinimumSize(860, 600)
         self._build_ui()
@@ -260,7 +260,7 @@ class MainWindow(QMainWindow):
             ("Import profile…", self._import_profile, None),
             ("Export profile…", self._export_profile, None),
             (None, None, None),
-            ("About DapSync", self._about, None),
+            ("About TuneFerry", self._about, None),
             ("Quit", self.close, "Ctrl+Q"),
         ):
             if text is None:
@@ -606,7 +606,7 @@ class MainWindow(QMainWindow):
         w = QWidget()
         layout = self._page_layout(w)
         self._section(layout, "Safety", first=True)
-        self.orphans_cb = QCheckBox("Delete files dapsync created that are no longer in your library")
+        self.orphans_cb = QCheckBox("Delete files tuneferry created that are no longer in your library")
         layout.addWidget(self.orphans_cb)
         self.atomic_cb = QCheckBox("Write to a temporary file, then rename (turn off for MTP/gvfs mounts)")
         layout.addWidget(self.atomic_cb)
@@ -615,7 +615,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.force_cb)
         layout.addWidget(
             label(
-                "Files already present on the player are never overwritten unless dapsync created them "
+                "Files already present on the player are never overwritten unless tuneferry created them "
                 "and the source has changed (or force re-transfer is on).",
                 "hint",
                 wrap=True,
@@ -815,7 +815,7 @@ class MainWindow(QMainWindow):
         source = download_source()
         if source is None:
             return False
-        text = (f"{reason}\n\n" if reason else "") + "DapSync can download:\n\n" + source.describe()
+        text = (f"{reason}\n\n" if reason else "") + "TuneFerry can download:\n\n" + source.describe()
         text += f"\n\nIt will be stored in {install_dir()}."
         answer = QMessageBox.question(self, "Download ffmpeg", text, QMessageBox.Yes | QMessageBox.No)
         return answer == QMessageBox.Yes and self._download_ffmpeg()
@@ -1268,11 +1268,11 @@ class MainWindow(QMainWindow):
     def _about(self) -> None:
         QMessageBox.about(
             self,
-            "About DapSync",
-            f"<h3>DapSync {__version__}</h3>"
+            "About TuneFerry",
+            f"<h3>TuneFerry {__version__}</h3>"
             "<p>Synchronize and convert a music library to a digital audio player (DAP), "
             "SD card or any folder.</p>"
-            "<p><b>Written by AI.</b> DapSync is a hobby project to find out what is possible "
+            "<p><b>Written by AI.</b> TuneFerry is a hobby project to find out what is possible "
             "when an application is developed entirely by AI. All of its code, tests, design and "
             "documentation were written by an AI coding assistant (Claude, using Claude Code). "
             "The person who publishes it decided what it should do and tested the results, "
@@ -1280,7 +1280,7 @@ class MainWindow(QMainWindow):
             "<p>License: CC0 1.0 (public domain dedication). The downloadable apps include "
             "third-party software under its own licenses (Qt/PySide6: LGPL-3.0, mutagen: "
             "GPL-2.0-or-later, Python: PSF License); see the licenses folder of the app. "
-            "ffmpeg is not included; DapSync can download it from its publisher on request.</p>",
+            "ffmpeg is not included; TuneFerry can download it from its publisher on request.</p>",
         )
 
     # ------------------------------------------------------------------ running
@@ -1297,7 +1297,7 @@ class MainWindow(QMainWindow):
             and download_source() is not None
             and not find_ffmpeg(profile.ffmpeg or None)
         ):
-            reason = "ffmpeg was not found. Without it DapSync can copy files but not convert them."
+            reason = "ffmpeg was not found. Without it TuneFerry can copy files but not convert them."
             if not self._offer_ffmpeg_download(reason):
                 self._ffmpeg_offer_declined = True  # ask once per session
         self.plan_tree.clear()
@@ -1535,9 +1535,9 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     logging.basicConfig(level=logging.WARNING)
     app = QApplication.instance() or QApplication([sys.argv[0]])
-    app.setApplicationName("DapSync")
+    app.setApplicationName("TuneFerry")
     # Lets Wayland desktops match the window to its .desktop file (and icon).
-    app.setDesktopFileName(os.environ.get("FLATPAK_ID") or "dapsync")
+    app.setDesktopFileName(os.environ.get("FLATPAK_ID") or "tuneferry")
     window = MainWindow(ProfileStore(), argv[0] if argv else None)
     window.show()
     return app.exec()

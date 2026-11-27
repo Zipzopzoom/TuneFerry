@@ -1,8 +1,8 @@
 import pytest
 
-from dapsync.converter import ConversionJob
-from dapsync.metadata import TrackInfo
-from dapsync.space import SpaceEstimate, disk_total, estimate_output_size, format_size, on_disk
+from tuneferry.converter import ConversionJob
+from tuneferry.metadata import TrackInfo
+from tuneferry.space import SpaceEstimate, disk_total, estimate_output_size, format_size, on_disk
 
 
 def test_lossy_estimate_is_duration_times_bitrate_plus_art():
@@ -50,8 +50,8 @@ def test_disk_total(tmp_path):
 
 
 def test_headroom_only_for_replaced_files(library, tmp_path):
-    from dapsync.config import Profile
-    from dapsync.sync import SyncEngine
+    from tuneferry.config import Profile
+    from tuneferry.sync import SyncEngine
 
     dst = tmp_path / "dap"
     dst.mkdir()

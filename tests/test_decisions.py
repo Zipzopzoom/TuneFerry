@@ -1,12 +1,12 @@
 import pytest
 
-from dapsync.config import ConversionSettings
-from dapsync.metadata import TrackInfo, normalize_tags
-from dapsync.converter import capped_sample_rate
+from tuneferry.config import ConversionSettings
+from tuneferry.metadata import TrackInfo, normalize_tags
+from tuneferry.converter import capped_sample_rate
 
 
 def plan(info, **conv):
-    from dapsync.sync import plan_conversion
+    from tuneferry.sync import plan_conversion
 
     return plan_conversion(info, ConversionSettings(**conv))[0]
 
@@ -67,7 +67,7 @@ def test_mp3_vbr_only_applies_to_mp3_output():
 
 
 def test_lame_vbr_levels():
-    from dapsync.converter import lame_vbr_quality
+    from tuneferry.converter import lame_vbr_quality
 
     assert [lame_vbr_quality(b) for b in (32, 128, 192, 224, 256, 320)] == [9, 6, 2, 2, 0, 0]
 
@@ -105,7 +105,7 @@ def test_reencode_keeps_supported_source_format():
 
 
 def test_find_singles():
-    from dapsync.sync import find_singles
+    from tuneferry.sync import find_singles
 
     def t(**tags):
         return TrackInfo("mp3", tags=tags)
@@ -123,7 +123,7 @@ def test_find_singles():
 
 
 def test_tag_filters():
-    from dapsync.metadata import matching_tag_filter, parse_tag_filter
+    from tuneferry.metadata import matching_tag_filter, parse_tag_filter
 
     xmas = TrackInfo("mp3", tags={"genre": "Pop", "album": "Hits", "year": "1990"},
                      multi_values={"genre": ["Pop", "Christmas"]})
@@ -141,13 +141,13 @@ def test_tag_filters():
 
 
 def test_invalid_tag_filter_fails_validation():
-    from dapsync.config import Profile
+    from tuneferry.config import Profile
 
     assert any("mood" in e for e in Profile(exclude_tags=["mood=happy"]).validate(require_paths=False))
 
 
 def test_tag_filter_folds_lookalike_punctuation():
-    from dapsync.metadata import matching_tag_filter
+    from tuneferry.metadata import matching_tag_filter
 
     info = TrackInfo("aac", tags={"album": "Bravo Hits X‐Mas Party", "title": "Thank God It’s Christmas"})
     assert matching_tag_filter(info, ["genre=*christmas*", "any=*x-mas*"]) == "any=*x-mas*"

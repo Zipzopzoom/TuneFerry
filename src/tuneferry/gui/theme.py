@@ -121,7 +121,7 @@ _set_tokens("light")
 FONTS = {"ui": "", "mono": ""}
 
 def _resource(name: str) -> str:
-    return str(files("dapsync") / "resources" / name).replace("\\", "/")
+    return str(files("tuneferry") / "resources" / name).replace("\\", "/")
 
 
 def mono_font(point_size: float = 9.5) -> QFont:
@@ -269,7 +269,7 @@ _SYSTEM_PALETTE_DARK: bool | None = None
 
 
 def _remember_system_palette(app: QApplication) -> None:
-    """Note whether the desktop's palette is dark, before DapSync replaces it."""
+    """Note whether the desktop's palette is dark, before TuneFerry replaces it."""
     global _SYSTEM_PALETTE_DARK
     if _SYSTEM_PALETTE_DARK is None:
         _SYSTEM_PALETTE_DARK = app.palette().color(QPalette.Window).lightness() < 128
@@ -290,7 +290,7 @@ def system_prefers_dark(app: QApplication) -> bool:
 
 
 def apply_theme(app: QApplication, mode: str = "system") -> str:
-    """Fusion + an explicit palette + the DapSync stylesheet, the same on every platform.
+    """Fusion + an explicit palette + the TuneFerry stylesheet, the same on every platform.
 
     ``mode`` is "system", "light" or "dark"; returns the theme actually applied.
     """

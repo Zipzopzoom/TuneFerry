@@ -2,7 +2,7 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
 
-from dapsync.gui.theme import THEMES  # noqa: E402
+from tuneferry.gui.theme import THEMES  # noqa: E402
 
 
 def test_themes_define_the_same_tokens():

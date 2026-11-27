@@ -84,7 +84,7 @@ class TargetState(str, Enum):
     FORCED = "forced"
     SOURCE_CHANGED = "source changed"
     SETTINGS_CHANGED = "conversion settings changed"
-    FOREIGN = "already on target"  # a file dapsync did not write: never overwritten
+    FOREIGN = "already on target"  # a file tuneferry did not write: never overwritten
     UP_TO_DATE = "up to date"
 
 
@@ -187,10 +187,10 @@ class SyncResult:
 
 
 class Manifest:
-    """Records what dapsync wrote to the target, so later runs can detect changes
-    and only ever delete files that dapsync created itself."""
+    """Records what tuneferry wrote to the target, so later runs can detect changes
+    and only ever delete files that tuneferry created itself."""
 
-    FILENAME = ".dapsync-manifest.json"
+    FILENAME = ".tuneferry-manifest.json"
     VERSION = 1
 
     def __init__(self, target_root: Path):
@@ -573,7 +573,7 @@ class SyncEngine:
         return actions
 
     def _plan_deletions(self, source_has_audio: bool, taken: set[str], target_root: Path) -> list[Action]:
-        """Files dapsync wrote earlier that are no longer part of the plan."""
+        """Files tuneferry wrote earlier that are no longer part of the plan."""
         assert self.manifest is not None
         if not source_has_audio and self.manifest.entries:
             raise SyncError(
@@ -853,7 +853,7 @@ class SyncEngine:
         dst = plan.target_root / a.target_rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         if self.profile.atomic_writes:
-            tmp = dst.with_name(f".{uuid.uuid4().hex[:12]}.dapsync-tmp{dst.suffix}")
+            tmp = dst.with_name(f".{uuid.uuid4().hex[:12]}.tuneferry-tmp{dst.suffix}")
         else:
             tmp = dst
         try:

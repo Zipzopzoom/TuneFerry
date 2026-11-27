@@ -92,8 +92,8 @@ class FFmpegNotFound(RuntimeError):
 
 
 def find_ffmpeg(explicit: str | None = None) -> str | None:
-    """Locate ffmpeg: explicit path, $DAPSYNC_FFMPEG, $PATH, then a copy DapSync downloaded."""
-    for candidate in (explicit, os.environ.get("DAPSYNC_FFMPEG")):
+    """Locate ffmpeg: explicit path, $TUNEFERRY_FFMPEG, $PATH, then a copy TuneFerry downloaded."""
+    for candidate in (explicit, os.environ.get("TUNEFERRY_FFMPEG")):
         if candidate:
             resolved = shutil.which(candidate)
             if resolved:

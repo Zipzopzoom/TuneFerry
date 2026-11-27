@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>TuneFerry</title>
+  <!-- A ferry carrying music across the water: amber hull, graphite note, brushed-aluminium
+       tile, in the colours of the app. Plain shapes and gradients only, and no clipPath (Qt's
+       SVG renderer, which makes the Windows/macOS icons, ignores it): the water follows the
+       tile's rounded corners by itself. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7f8f9"/>
+      <stop offset="1" stop-color="#d2d7dd"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3e5b77"/>
+      <stop offset="1" stop-color="#1f3045"/>
+    </linearGradient>
+    <linearGradient id="hull" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f2b447"/>
+      <stop offset="1" stop-color="#d48a1c"/>
+    </linearGradient>
+  </defs>
+
+  <!-- tile -->
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#tile)"/>
+
+  <g>
+    <!-- cargo: a beamed pair of notes standing on the deck -->
+    <g fill="#1c2026">
+      <ellipse cx="49" cy="70" rx="8" ry="6.2" transform="rotate(-20 49 70)"/>
+      <ellipse cx="81" cy="64" rx="8" ry="6.2" transform="rotate(-20 81 64)"/>
+      <rect x="52.6" y="31" width="5.2" height="38"/>
+      <rect x="84.6" y="25" width="5.2" height="38"/>
+      <polygon points="52.6,31 89.8,24.8 89.8,35.6 52.6,41.8"/>
+    </g>
+
+    <!-- hull -->
+    <path d="M18,76 L110,76 L99,93 Q97,96 93,96 L35,96 Q31,96 29,93 Z" fill="url(#hull)"/>
+    <rect x="18" y="76" width="92" height="3.5" fill="#a8680f" opacity="0.55"/>
+    <g fill="#fff3d6" opacity="0.9">
+      <circle cx="42" cy="86" r="2.4"/>
+      <circle cx="56" cy="86" r="2.4"/>
+      <circle cx="70" cy="86" r="2.4"/>
+      <circle cx="84" cy="86" r="2.4"/>
+    </g>
+
+    <!-- water, overlapping the bottom of the hull -->
+    <path d="M6,92 Q14,87.5 22,90 T38,92 T54,92 T70,92 T86,92 T102,92 T118,92 Q120.5,91.2 122,90.5
+             L122,96 A26,26 0 0 1 96,122 L32,122 A26,26 0 0 1 6,96 Z" fill="url(#water)"/>
+    <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-width="2.6" opacity="0.45">
+      <path d="M22,106 Q30,102 38,106 T54,106"/>
+      <path d="M70,113 Q78,109 86,113 T102,113"/>
+    </g>
+  </g>
+
+  <!-- rim -->
+  <rect x="6.75" y="6.75" width="114.5" height="114.5" rx="25.25" fill="none" stroke="#000000" stroke-opacity="0.22" stroke-width="1.5"/>
+</svg>

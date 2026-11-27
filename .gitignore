@@ -4,7 +4,7 @@ __pycache__/
 build/
 dist/
 .venv/
-src/dapsync/_version.py
+src/tuneferry/_version.py
 .pytest_cache/
 .idea/workspace.xml
 .idea/

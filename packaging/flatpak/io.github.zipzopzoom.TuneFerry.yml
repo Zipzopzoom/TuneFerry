@@ -1,8 +1,8 @@
-id: io.github.zipzopzoom.DapSync
+id: io.github.zipzopzoom.TuneFerry
 runtime: org.freedesktop.Platform
 runtime-version: '26.08'
 sdk: org.freedesktop.Sdk
-command: dapsync-gui
+command: tuneferry-gui
 finish-args:
   - --share=ipc
   - --socket=wayland
@@ -19,29 +19,29 @@ modules:
   # Pinned wheels for mutagen and PySide6; regenerate with update-requirements.py
   - python3-requirements.json
 
-  - name: dapsync
+  - name: tuneferry
     buildsystem: simple
     build-commands:
       # The wheel is built beforehand (build.sh / the release workflow); ffmpeg comes with the runtime.
-      - pip3 install --no-index --no-deps --no-build-isolation --prefix=${FLATPAK_DEST} dist/dapsync-*.whl
-      - install -Dm644 io.github.zipzopzoom.DapSync.desktop -t ${FLATPAK_DEST}/share/applications
+      - pip3 install --no-index --no-deps --no-build-isolation --prefix=${FLATPAK_DEST} dist/tuneferry-*.whl
+      - install -Dm644 io.github.zipzopzoom.TuneFerry.desktop -t ${FLATPAK_DEST}/share/applications
       - install -Dm644 LICENSE licenses/*.txt -t ${FLATPAK_DEST}/share/licenses/${FLATPAK_ID}
-      - install -Dm644 dapsync.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/io.github.zipzopzoom.DapSync.svg
+      - install -Dm644 tuneferry.svg ${FLATPAK_DEST}/share/icons/hicolor/scalable/apps/io.github.zipzopzoom.TuneFerry.svg
       - >-
-        version=$(basename dist/dapsync-*.whl | cut -d- -f2) &&
+        version=$(basename dist/tuneferry-*.whl | cut -d- -f2) &&
         sed -e "s/@VERSION@/${version}/" -e "s/@DATE@/$(date -u +%Y-%m-%d)/"
-        io.github.zipzopzoom.DapSync.metainfo.xml > metainfo.xml &&
-        install -Dm644 metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.zipzopzoom.DapSync.metainfo.xml
+        io.github.zipzopzoom.TuneFerry.metainfo.xml > metainfo.xml &&
+        install -Dm644 metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.zipzopzoom.TuneFerry.metainfo.xml
     sources:
       - type: dir
         path: ../../dist
         dest: dist
       - type: file
-        path: io.github.zipzopzoom.DapSync.desktop
+        path: io.github.zipzopzoom.TuneFerry.desktop
       - type: file
-        path: io.github.zipzopzoom.DapSync.metainfo.xml
+        path: io.github.zipzopzoom.TuneFerry.metainfo.xml
       - type: file
-        path: ../../data/icons/dapsync.svg
+        path: ../../data/icons/tuneferry.svg
       - type: file
         path: ../../LICENSE
       - type: dir

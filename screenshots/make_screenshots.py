@@ -3,7 +3,7 @@
     cd screenshots && QT_QPA_PLATFORM=offscreen ../.venv/bin/python make_screenshots.py
 
 Runs the real GUI offscreen against a small generated library (needs ffmpeg). Nothing touches
-your own profiles or settings: HOME, XDG_CONFIG_HOME and the DapSync config/cache/data folders all
+your own profiles or settings: HOME, XDG_CONFIG_HOME and the TuneFerry config/cache/data folders all
 point into a temporary directory. The player is a folder whose free space is reported as that of
 a 2 GiB card, so the storage meter has something to show.
 """
@@ -22,14 +22,14 @@ ROOT = OUT.parent
 sys.path.insert(0, str(ROOT / "src"))
 os.environ.setdefault("QT_SCALE_FACTOR", "1.5")
 
-tmp = Path(tempfile.mkdtemp(prefix="dapsync-shots-"))
+tmp = Path(tempfile.mkdtemp(prefix="tuneferry-shots-"))
 home = tmp / "home"
 os.environ.update(
     HOME=str(home),
     XDG_CONFIG_HOME=str(tmp / "xdg"),
-    DAPSYNC_CONFIG_DIR=str(tmp / "config"),
-    DAPSYNC_CACHE_DIR=str(tmp / "cache"),
-    DAPSYNC_DATA_DIR=str(tmp / "data"),
+    TUNEFERRY_CONFIG_DIR=str(tmp / "config"),
+    TUNEFERRY_CACHE_DIR=str(tmp / "cache"),
+    TUNEFERRY_DATA_DIR=str(tmp / "data"),
 )
 library = home / "Music"
 player = home / "FiiO M11" / "Music"
@@ -88,8 +88,8 @@ track("Singles/Lonely.flac", FLAC, artist="Someone", title="Lonely", album="Alon
 from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from dapsync.config import Profile, ProfileStore  # noqa: E402
-from dapsync.gui import MainWindow  # noqa: E402
+from tuneferry.config import Profile, ProfileStore  # noqa: E402
+from tuneferry.gui import MainWindow  # noqa: E402
 
 app = QApplication([])
 store = ProfileStore()
@@ -111,7 +111,7 @@ def pump(seconds=0.4):
 
 
 for theme in ("light", "dark"):
-    QSettings("dapsync", "dapsync").setValue("theme", theme)
+    QSettings("tuneferry", "tuneferry").setValue("theme", theme)
     w = MainWindow(store, "FiiO M11 Plus")
     w.resize(1180, 780)
     w.show()

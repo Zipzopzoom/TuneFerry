@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Build the packaged DapSync app (Windows .exe in a zip, or macOS .app in a zip).
+"""Build the packaged TuneFerry app (Windows .exe in a zip, or macOS .app in a zip).
 
-Requirements in the running Python: dapsync (installed) and packaging/pyinstaller/requirements.txt.
+Requirements in the running Python: tuneferry (installed) and packaging/pyinstaller/requirements.txt.
 
     python packaging/pyinstaller/build.py
 
-The result lands in dist/ as DapSync-<version>-<platform>.zip. Before archiving, the built app
+The result lands in dist/ as TuneFerry-<version>-<platform>.zip. Before archiving, the built app
 runs its self-check (GUI can be created, licenses present, ffmpeg download available).
 ffmpeg is not bundled; the app offers to download it from its publisher when it is missing.
 """
@@ -53,7 +53,7 @@ def render_icon() -> Path:
     image = QImage(1024, 1024, QImage.Format.Format_ARGB32)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
-    QSvgRenderer(str(ROOT / "data" / "icons" / "dapsync.svg")).render(painter)
+    QSvgRenderer(str(ROOT / "data" / "icons" / "tuneferry.svg")).render(painter)
     painter.end()
     app.processEvents()
     out = WORK / "icon.png"
@@ -66,26 +66,26 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.parse_args()
 
-    version = importlib.metadata.version("dapsync")
+    version = importlib.metadata.version("tuneferry")
     WORK.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, DAPSYNC_VERSION=version, DAPSYNC_PYTHON_LICENSE=str(python_license()),
-               DAPSYNC_ICON=str(render_icon()))
+    env = dict(os.environ, TUNEFERRY_VERSION=version, TUNEFERRY_PYTHON_LICENSE=str(python_license()),
+               TUNEFERRY_ICON=str(render_icon()))
 
     distpath = WORK / "dist"
     subprocess.run(
-        [sys.executable, "-m", "PyInstaller", str(HERE / "dapsync.spec"), "--noconfirm", "--clean",
+        [sys.executable, "-m", "PyInstaller", str(HERE / "tuneferry.spec"), "--noconfirm", "--clean",
          "--distpath", str(distpath), "--workpath", str(WORK / "work")],
         check=True, env=env,
     )
 
     if sys.platform == "darwin":
-        built, binary = distpath / "DapSync.app", distpath / "DapSync.app/Contents/MacOS/DapSync"
+        built, binary = distpath / "TuneFerry.app", distpath / "TuneFerry.app/Contents/MacOS/TuneFerry"
         # No Apple Developer ID: sign ad hoc, which Apple Silicon requires to run at all.
         subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(built)], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(built)], check=True)
     else:
-        built = distpath / "DapSync"
-        binary = built / ("DapSync.exe" if sys.platform == "win32" else "DapSync")
+        built = distpath / "TuneFerry"
+        binary = built / ("TuneFerry.exe" if sys.platform == "win32" else "TuneFerry")
 
     report = WORK / "smoke-test.txt"
     code = subprocess.run([str(binary), "--smoke-test", str(report)], timeout=300).returncode
@@ -96,7 +96,7 @@ def main() -> None:
             print("crash report:\n" + crash.read_text(encoding="utf-8", errors="replace"))
         raise SystemExit(f"smoke test failed (exit code {code:#x})")
 
-    out = ROOT / "dist" / f"DapSync-{version}-{platform_tag()}.zip"
+    out = ROOT / "dist" / f"TuneFerry-{version}-{platform_tag()}.zip"
     out.parent.mkdir(exist_ok=True)
     out.unlink(missing_ok=True)
     if sys.platform == "darwin":  # ditto keeps the symlinks and signature of the .app intact

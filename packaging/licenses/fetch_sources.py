@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Collect the source code of the (L)GPL components bundled in the DapSync apps into one archive.
+"""Collect the source code of the (L)GPL components bundled in the TuneFerry apps into one archive.
 
 GPL-2.0 (mutagen) and LGPL-3.0 (Qt, PySide6) require the source code to be offered alongside the
 binaries, so the release workflow attaches this archive to every GitHub release.
 
-    python3 packaging/licenses/fetch_sources.py dist/DapSync-<version>-third-party-sources.tar
+    python3 packaging/licenses/fetch_sources.py dist/TuneFerry-<version>-third-party-sources.tar
 
 Keep the versions in step with packaging/pyinstaller/requirements.txt and
 packaging/flatpak/update-requirements.py.
@@ -29,15 +29,15 @@ SOURCES = [
     *[f"https://download.qt.io/official_releases/qt/{QT.rsplit('.', 1)[0]}/{QT}/submodules/"
       f"{m}-everywhere-src-{QT}.tar.xz" for m in QT_MODULES],
 ]
-README = f"""Source code of third-party components bundled with DapSync
+README = f"""Source code of third-party components bundled with TuneFerry
 =========================================================
 
   mutagen-1.48.1.tar.gz                      mutagen (GPL-2.0-or-later)
   pyside-setup-everywhere-src-{QT}.tar.xz  PySide6 and Shiboken6 (LGPL-3.0)
   qt*-everywhere-src-{QT}.tar.xz           the Qt {QT} modules shipped with PySide6 (LGPL-3.0)
 
-The files are unmodified copies of the upstream releases. DapSync itself is CC0; its source code
-is attached to the release as dapsync-<version>.tar.gz. ffmpeg is not bundled with DapSync.
+The files are unmodified copies of the upstream releases. TuneFerry itself is CC0; its source code
+is attached to the release as tuneferry-<version>.tar.gz. ffmpeg is not bundled with TuneFerry.
 """
 
 

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- @VERSION@ and @DATE@ are filled in by the Flatpak build. -->
 <component type="desktop-application">
-  <id>io.github.zipzopzoom.DapSync</id>
-  <name>DapSync</name>
+  <id>io.github.zipzopzoom.TuneFerry</id>
+  <name>TuneFerry</name>
   <summary>Synchronize and convert a music library to a digital audio player</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>CC0-1.0</project_license>
@@ -11,7 +11,7 @@
   </developer>
   <description>
     <p>
-      DapSync copies a music library to a digital audio player (DAP), SD card, USB stick or any
+      TuneFerry copies a music library to a digital audio player (DAP), SD card, USB stick or any
       folder. It converts formats the player can't handle, reorganises files with a naming
       template and only transfers what isn't on the target yet.
     </p>
@@ -19,11 +19,11 @@
       A hobby project: all of its code was written by AI (Claude), not by the publisher.
     </p>
   </description>
-  <launchable type="desktop-id">io.github.zipzopzoom.DapSync.desktop</launchable>
-  <url type="homepage">https://github.com/Zipzopzoom/DapSync</url>
+  <launchable type="desktop-id">io.github.zipzopzoom.TuneFerry.desktop</launchable>
+  <url type="homepage">https://github.com/Zipzopzoom/TuneFerry</url>
   <provides>
-    <binary>dapsync</binary>
-    <binary>dapsync-gui</binary>
+    <binary>tuneferry</binary>
+    <binary>tuneferry-gui</binary>
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>

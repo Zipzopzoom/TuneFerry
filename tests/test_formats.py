@@ -5,13 +5,13 @@ from dataclasses import replace
 
 import pytest
 
-from dapsync import ffmpeg_download, formats
-from dapsync.ffmpeg_download import DownloadError, FFmpegSource, download_ffmpeg, installed_ffmpeg
+from tuneferry import ffmpeg_download, formats
+from tuneferry.ffmpeg_download import DownloadError, FFmpegSource, download_ffmpeg, installed_ffmpeg
 
 
 @pytest.fixture
 def data_dir(tmp_path, monkeypatch):
-    monkeypatch.setenv("DAPSYNC_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("TUNEFERRY_DATA_DIR", str(tmp_path / "data"))
     return tmp_path / "data"
 
 
@@ -45,7 +45,7 @@ def test_checksum_mismatch_installs_nothing(data_dir, fake_source):
 
 
 def test_downloaded_ffmpeg_is_used_when_path_has_none(data_dir, fake_source, tmp_path, monkeypatch):
-    monkeypatch.delenv("DAPSYNC_FFMPEG", raising=False)
+    monkeypatch.delenv("TUNEFERRY_FFMPEG", raising=False)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     assert formats.find_ffmpeg() is None
     path = download_ffmpeg(source=fake_source)

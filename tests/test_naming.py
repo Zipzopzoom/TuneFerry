@@ -2,7 +2,7 @@ from pathlib import PurePosixPath
 
 import pytest
 
-from dapsync.naming import (
+from tuneferry.naming import (
     DEFAULT_TEMPLATE,
     TemplateError,
     build_values,

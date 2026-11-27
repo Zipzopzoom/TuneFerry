@@ -37,7 +37,7 @@ def add_profile_options(p: argparse.ArgumentParser) -> None:
     g = p.add_argument_group("profile settings (override the loaded profile)")
     g.add_argument("-s", "--source", help="source music folder")
     g.add_argument("-t", "--target", help="target folder, e.g. the mounted DAP")
-    g.add_argument("--template", help="target naming template (see 'dapsync template --help')")
+    g.add_argument("--template", help="target naming template (see 'tuneferry template --help')")
     g.add_argument("--preset", choices=list(TEMPLATE_PRESETS), metavar="NAME", help="use a named template preset")
     g.add_argument("--mode", choices=list(CONVERSION_MODES), help="conversion mode")
     g.add_argument("-f", "--format", dest="target_format", choices=list(OUTPUT_FORMATS), help="conversion target format")
@@ -57,7 +57,7 @@ def add_profile_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--extras", type=split_csv, metavar="GLOB,...", help="extra files to copy with albums, e.g. cover.jpg")
     g.add_argument("--exclude", type=split_csv, metavar="GLOB,...", help="source paths to ignore")
     g.add_argument("--delete-orphans", action=argparse.BooleanOptionalAction, default=None,
-                   help="delete files dapsync previously wrote that are no longer in the source")
+                   help="delete files tuneferry previously wrote that are no longer in the source")
     g.add_argument("--exclude-tags", type=split_csv, metavar="FIELD=GLOB,...",
                    help="skip tracks whose tags match, e.g. genre=*christmas*,album=*xmas*")
     g.add_argument("--skip-singles", action=argparse.BooleanOptionalAction, default=None,
@@ -288,7 +288,7 @@ def cmd_get_ffmpeg(args: argparse.Namespace, store: ProfileStore) -> int:
         print("No ffmpeg download is available for this system. Install ffmpeg with your package manager,\n"
               "e.g. 'sudo dnf install ffmpeg' or 'sudo apt install ffmpeg'.", file=sys.stderr)
         return EXIT_USAGE
-    print("DapSync can download:\n" + source.describe())
+    print("TuneFerry can download:\n" + source.describe())
     print(f"It will be stored in {install_dir()}")
     if not args.yes and input("Download now? [y/N] ").strip().lower() not in ("y", "yes"):
         print("Cancelled.")
@@ -306,7 +306,7 @@ def cmd_gui(args: argparse.Namespace, store: ProfileStore) -> int:
     try:
         from .gui import main as gui_main
     except ImportError as exc:
-        print(f"error: the GUI needs PySide6 (pip install 'dapsync[gui]'): {exc}", file=sys.stderr)
+        print(f"error: the GUI needs PySide6 (pip install 'tuneferry[gui]'): {exc}", file=sys.stderr)
         return EXIT_USAGE
     return gui_main([args.profile] if args.profile else [])
 
@@ -315,7 +315,7 @@ def cmd_gui(args: argparse.Namespace, store: ProfileStore) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="dapsync", description="Sync and convert music to a digital audio player.")
+    parser = argparse.ArgumentParser(prog="tuneferry", description="Sync and convert music to a digital audio player.")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     parser.add_argument("--config-dir", type=Path, help="profile directory (default: per-user config dir)")
     sub = parser.add_subparsers(dest="command", required=True)
