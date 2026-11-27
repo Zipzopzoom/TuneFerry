@@ -342,3 +342,68 @@ def test_plan_actions_describe_their_source(library, tmp_path):
     assert Action(ActionKind.COPY, "x", source_format="flac", sample_rate=44100).describe_source() == "flac 44.1 kHz"
     assert Action(ActionKind.COPY, "x", source_format="ogg").describe_source() == "ogg"
     assert Action(ActionKind.DELETE, "x").describe_source() == ""
+
+
+def _bulky_mp3_tags(path, cover):
+    """Give an MP3 the kind of tag car stereos choke on: many extra frames and a big cover."""
+    from mutagen import id3
+
+    tag = id3.ID3(path)
+    for i in range(25):
+        tag.add(id3.TXXX(encoding=3, desc=f"extra{i}", text=["x" * 40]))
+    tag.add(id3.APIC(encoding=3, mime="image/jpeg", type=0, desc="", data=cover))
+    tag.save(path, v2_version=4)
+
+
+def test_compact_tags_for_converted_and_copied_mp3s(library, tmp_path):
+    from mutagen import id3
+
+    cover = tmp_path / "big.jpg"
+    subprocess.run([FFMPEG, "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=1000x1000",
+                    "-frames:v", "1", str(cover)], check=True)
+    _bulky_mp3_tags(library / "misc/song.mp3", cover.read_bytes())
+
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst)
+    p.conversion.supported_formats = ["mp3"]
+    p.conversion.compact_tags = True
+    result = SyncEngine(p).run()
+    assert result.failed == 0, result.errors
+
+    copied = dst / "AC-DC/Live/03 Thunder - Struck.mp3"
+    converted = dst / "Pink Floyd/1971 - Meddle/01 One of These Days.mp3"
+    for path in (copied, converted):
+        tag = id3.ID3(path)
+        assert tag.version == (2, 3, 0)
+        assert not tag.getall("TXXX")
+        with open(path, "rb") as f:
+            f.seek(-128, os.SEEK_END)
+            assert f.read(3) == b"TAG"  # ID3v1 fallback
+    assert str(id3.ID3(converted)["TALB"]) == "Meddle"
+    assert id3.ID3(converted)["TIT2"].encoding == 0  # Latin-1 when it fits
+    tag = id3.ID3(copied)
+    assert str(tag["TIT2"]) == "Thunder: Struck?"
+    (apic,) = tag.getall("APIC")
+    assert apic.type == id3.PictureType.COVER_FRONT
+    assert apic.data.startswith(b"\xff\xd8") and len(apic.data) < cover.stat().st_size
+
+    # the source file itself is left alone
+    assert id3.ID3(library / "misc/song.mp3").getall("TXXX")
+    # a second run has nothing to do
+    result = SyncEngine(p).run()
+    assert (result.copied, result.converted) == (0, 0)
+
+
+def test_enabling_compact_tags_resyncs_mp3s(library, tmp_path):
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst)
+    SyncEngine(p).run()
+    p.conversion.compact_tags = True
+    plan = SyncEngine(p, dry_run=True).build_plan()
+    changed = {a.target_rel for a in plan.actions if a.kind is not ActionKind.SKIP}
+    # mp3s (copied and converted) are redone, flac copies are not
+    assert "AC-DC/Live/03 Thunder - Struck.mp3" in changed
+    assert "Unknown Artist/Unknown Album/untagged.mp3" in changed
+    assert not any(rel.endswith(".flac") for rel in changed)

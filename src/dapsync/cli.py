@@ -47,6 +47,8 @@ def add_profile_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("--avoid-lossy-transcode", action=argparse.BooleanOptionalAction, default=None)
     g.add_argument("--reencode-above-bitrate", action=argparse.BooleanOptionalAction, default=None,
                    help="re-encode lossy files above the bitrate even if the player supports them")
+    g.add_argument("--compact-tags", action=argparse.BooleanOptionalAction, default=None,
+                   help="minimal MP3 tags (core fields, small cover, ID3v1) for car stereos")
     g.add_argument("--extras", type=_csv, metavar="GLOB,...", help="extra files to copy with albums, e.g. cover.jpg")
     g.add_argument("--exclude", type=_csv, metavar="GLOB,...", help="source paths to ignore")
     g.add_argument("--delete-orphans", action=argparse.BooleanOptionalAction, default=None,
@@ -72,7 +74,7 @@ def apply_overrides(profile: Profile, args: argparse.Namespace) -> Profile:
         profile.template = TEMPLATE_PRESETS[args.preset]
     c = profile.conversion
     for attr in ("mode", "target_format", "bitrate", "mp3_mode", "avoid_lossy_transcode",
-                 "reencode_above_bitrate"):
+                 "reencode_above_bitrate", "compact_tags"):
         value = getattr(args, attr, None)
         if value is not None:
             setattr(c, attr, value)

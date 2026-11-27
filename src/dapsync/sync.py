@@ -24,7 +24,9 @@ from .converter import (
     ConversionJob,
     capped_sample_rate,
     convert,
+    extract_cover,
     lossy_rate_cap,
+    write_compact_id3,
 )
 from .formats import EXTENSION_FORMATS, OUTPUT_FORMATS, find_ffmpeg, is_lossless, pick_encoder
 from .metadata import TagCache, TrackInfo, matching_tag_filter
@@ -265,7 +267,7 @@ def plan_conversion(info: TrackInfo, conv: ConversionSettings) -> tuple[Conversi
         sample_rate = min(candidates) if candidates else None
         bit_depth = None
     vbr = out == "mp3" and conv.mp3_mode == "vbr"
-    return ConversionJob(out, int(conv.bitrate), sample_rate, bit_depth, vbr), reason
+    return ConversionJob(out, int(conv.bitrate), sample_rate, bit_depth, vbr, conv.compact_tags), reason
 
 
 def _matches(patterns: list[str], rel: str, name: str) -> bool:
@@ -580,7 +582,7 @@ class SyncEngine:
             or entry.get("mtime_ns") != action.mtime_ns
         ):
             action.reason = f"source changed; {action.reason}"
-        elif "settings" in entry and entry["settings"] != (action.job.signature() if action.job else "copy"):
+        elif "settings" in entry and entry["settings"] != self._settings_signature(action):
             action.reason = f"conversion settings changed; {action.reason}"
         else:
             action.kind = ActionKind.SKIP
@@ -676,6 +678,11 @@ class SyncEngine:
             else:
                 with copy_slots:
                     self._copy(a.source, tmp)
+                if self._compacts_copy(a):
+                    try:
+                        write_compact_id3(tmp, a.tags, extract_cover(a.source), plan.ffmpeg)
+                    except Exception as exc:  # tagging problems should not fail the transfer
+                        self._log(f"could not retag {a.target_rel}: {exc}", logging.WARNING, a)
                 try:
                     os.utime(tmp, ns=(a.mtime_ns, a.mtime_ns))
                 except OSError:
@@ -694,10 +701,20 @@ class SyncEngine:
                 "source": a.source_rel,
                 "size": a.size,
                 "mtime_ns": a.mtime_ns,
-                "settings": a.job.signature() if a.job else "copy",
+                "settings": self._settings_signature(a),
             },
         )
         return dst.stat().st_size
+
+    def _compacts_copy(self, a: Action) -> bool:
+        """Copied MP3s get their tags rewritten when the profile asks for compact tags."""
+        return a.job is None and a.source_format == "mp3" and self.profile.conversion.compact_tags
+
+    def _settings_signature(self, a: Action) -> str:
+        """Settings that shaped the target file, stored in the manifest to detect changes."""
+        if a.job:
+            return a.job.signature()
+        return "copy:compact" if self._compacts_copy(a) else "copy"
 
     def _copy(self, src: Path, dst: Path, chunk: int = 1024 * 1024) -> None:
         with open(src, "rb") as fin, open(dst, "wb") as fout:

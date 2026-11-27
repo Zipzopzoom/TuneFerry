@@ -33,12 +33,17 @@ class ConversionJob:
     sample_rate: int | None = None  # resample to this rate
     bit_depth: int | None = None  # 16 or 24, lossless outputs only
     vbr: bool = False  # MP3 only: LAME VBR (-q:a) targeting ``bitrate`` instead of CBR
+    compact_tags: bool = False  # MP3 only: minimal ID3 tag for car stereos (see write_compact_id3)
 
     def signature(self) -> str:
         """Settings that affect the output file; stored in the manifest to detect changes."""
         bitrate = "" if OUTPUT_FORMATS[self.out_format].lossless else self.bitrate
         sig = f"{self.out_format}:{bitrate}:{self.sample_rate or ''}:{self.bit_depth or ''}"
-        return sig + ":vbr" if self.vbr else sig
+        if self.vbr:
+            sig += ":vbr"
+        if self.compact_tags and self.out_format == "mp3":
+            sig += ":compact"
+        return sig
 
 
 def capped_sample_rate(source_rate: int | None, limit: int | None) -> int | None:
@@ -85,8 +90,10 @@ def build_command(ffmpeg: str, src: Path, dst: Path, job: ConversionJob, *, with
     if encoder is None:
         raise ConversionError(f"ffmpeg has no encoder for {fmt.description}")
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src)]
-    cmd += ["-map", "0:a:0", "-map_metadata", "0"]
-    if with_cover and fmt.ffmpeg_cover:
+    compact = job.compact_tags and job.out_format == "mp3"
+    # Compact tags are written from scratch afterwards, so copy nothing from the source.
+    cmd += ["-map", "0:a:0", "-map_metadata", "-1" if compact else "0"]
+    if with_cover and fmt.ffmpeg_cover and not compact:
         cmd += ["-map", "0:v:0?", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
     cmd += ["-c:a", encoder]
     if job.out_format == "ogg":
@@ -148,6 +155,9 @@ def convert(
         if code != 0:
             raise ConversionError(_first_error(err) or f"ffmpeg exited with code {code}")
     try:
+        if job.compact_tags and job.out_format == "mp3":
+            write_compact_id3(dst, tags, extract_cover(src), ffmpeg)
+            return
         write_tags(dst, job.out_format, tags)
         if not OUTPUT_FORMATS[job.out_format].ffmpeg_cover:
             cover = extract_cover(src)
@@ -246,6 +256,53 @@ def write_tags(path: Path, out_format: str, tags: dict) -> None:
             name = {"track": "tracknumber", "disc": "discnumber"}.get(key, key)
             audio.tags[name] = [str(tags[key])]
     audio.save()
+
+
+# Car stereos (e.g. Audi MMI) show no metadata at all for MP3s whose ID3 tag carries
+# many extra frames and a large cover, while a lean tag with a small cover works.
+COMPACT_COVER_SIZE = 300  # px, longest side
+
+
+def _id3_text(frame_cls, value: str):
+    """Latin-1 when the text fits (most compatible), UTF-16 otherwise."""
+    try:
+        value.encode("latin-1")
+        encoding = 0
+    except UnicodeEncodeError:
+        encoding = 1
+    return frame_cls(encoding=encoding, text=[value])
+
+
+def shrink_cover(ffmpeg: str | None, data: bytes, size: int = COMPACT_COVER_SIZE) -> bytes | None:
+    """Re-encode cover art as a small baseline JPEG; None if that is not possible."""
+    if not ffmpeg:
+        return None
+    scale = f"scale={size}:{size}:force_original_aspect_ratio=decrease"
+    cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-frames:v", "1",
+           "-vf", scale, "-pix_fmt", "yuvj420p", "-q:v", "3", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1"]
+    try:
+        proc = subprocess.run(cmd, input=data, capture_output=True, timeout=30, **subprocess_flags())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout if proc.returncode == 0 and proc.stdout.startswith(b"\xff\xd8") else None
+
+
+def write_compact_id3(path: Path, tags: dict, cover: tuple[bytes, str] | None, ffmpeg: str | None) -> None:
+    """Replace the MP3's tags with a minimal ID3v2.3 tag (core fields, small front cover) plus ID3v1."""
+    from mutagen import id3
+
+    tag = id3.ID3()
+    for key, frame_id in _ID3_FRAMES.items():
+        if tags.get(key):
+            tag.add(_id3_text(getattr(id3, frame_id), str(tags[key])))
+    if track := _number(tags.get("track"), tags.get("tracktotal")):
+        tag.add(_id3_text(id3.TRCK, track))
+    if disc := _number(tags.get("disc"), tags.get("disctotal")):
+        tag.add(_id3_text(id3.TPOS, disc))
+    if cover and (small := shrink_cover(ffmpeg, cover[0])):
+        tag.add(id3.APIC(encoding=0, mime="image/jpeg", type=id3.PictureType.COVER_FRONT, desc="", data=small))
+    id3.delete(path)  # drop the existing ID3v2 and ID3v1 tags
+    tag.save(path, v2_version=3, v1=2)
 
 
 def extract_cover(path: Path) -> tuple[bytes, str] | None:

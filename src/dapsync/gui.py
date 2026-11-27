@@ -1435,6 +1435,13 @@ class MainWindow(QMainWindow):
             "Re-encode lossy files above this bitrate, even if supported (smaller, some quality loss)"
         )
         layout.addWidget(self.reencode_cb)
+        self.compact_tags_cb = QCheckBox("Car-compatible MP3 tags (basic fields, small cover)")
+        self.compact_tags_cb.setToolTip(
+            "Some car stereos show no title, artist or album for MP3s with large tags.\n"
+            "Writes a minimal ID3v2.3 tag with a 300 px front cover plus an ID3v1 tag,\n"
+            "also for MP3s that are copied unchanged."
+        )
+        layout.addWidget(self.compact_tags_cb)
         for sig in (
             self.mode_combo.changed,
             self.format_combo.currentIndexChanged,
@@ -1745,7 +1752,7 @@ class MainWindow(QMainWindow):
         for edit in (self.source_edit, self.target_edit, self.template_edit, self.extras_edit, self.ffmpeg_edit):
             edit.textChanged.connect(poke)
         for cb in (self.mkdir_cb, self.ascii_cb, self.skip_singles_cb, self.avoid_lossy_cb, self.reencode_cb,
-                   self.orphans_cb, self.atomic_cb, self.force_cb, *self.format_checks.values()):
+                   self.compact_tags_cb, self.orphans_cb, self.atomic_cb, self.force_cb, *self.format_checks.values()):
             cb.toggled.connect(poke)
         for seg in (self.mode_combo, self.rate_combo, self.depth_combo, self.mp3_mode_combo):
             seg.changed.connect(poke)
@@ -1818,6 +1825,7 @@ class MainWindow(QMainWindow):
             self.mp3_mode_combo.setCurrentData(c.mp3_mode)
             self.avoid_lossy_cb.setChecked(c.avoid_lossy_transcode)
             self.reencode_cb.setChecked(c.reencode_above_bitrate)
+            self.compact_tags_cb.setChecked(c.compact_tags)
             self.rate_combo.setCurrentData(c.max_sample_rate)
             self.depth_combo.setCurrentData(c.max_bit_depth)
             for name, cb in self.format_checks.items():
@@ -1851,6 +1859,7 @@ class MainWindow(QMainWindow):
         c.mp3_mode = self.mp3_mode_combo.currentData()
         c.avoid_lossy_transcode = self.avoid_lossy_cb.isChecked()
         c.reencode_above_bitrate = self.reencode_cb.isChecked()
+        c.compact_tags = self.compact_tags_cb.isChecked()
         c.max_sample_rate = self.rate_combo.currentData()
         c.max_bit_depth = self.depth_combo.currentData()
         c.supported_formats = [n for n in SOURCE_FORMATS if self.format_checks[n].isChecked()]

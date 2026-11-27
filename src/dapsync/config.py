@@ -43,6 +43,9 @@ class ConversionSettings:
     # Down-convert hi-res audio the player cannot handle (None = no limit).
     max_sample_rate: int | None = None
     max_bit_depth: int | None = None
+    # MP3 only: write a minimal ID3 tag (core fields, small cover, ID3v1) that car stereos
+    # can read; also rewrites the tags of MP3s that are copied unchanged.
+    compact_tags: bool = False
 
     @classmethod
     def from_dict(cls, data: dict) -> ConversionSettings:
