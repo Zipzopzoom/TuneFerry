@@ -42,11 +42,46 @@ shows how much of the player's storage the sync will use.
 
 ## Installation
 
+DapSync is **not published on PyPI**, so `pip install dapsync` will not work. Download the
+source code first, then install it with pip from the downloaded folder.
+
+1. Get the source, either with git:
+
+   ```bash
+   git clone https://github.com/Zipzopzoom/DapSync.git
+   cd DapSync
+   ```
+
+   or without git: on the [GitHub page](https://github.com/Zipzopzoom/DapSync) choose
+   **Code › Download ZIP**, unpack it and open a terminal in the unpacked folder
+   (e.g. `DapSync-main`).
+
+2. Create a virtual environment (recommended; many Linux distributions refuse system-wide
+   `pip install`):
+
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate        # Windows: .venv\Scripts\activate
+   ```
+
+3. Install from the folder. The `.` means "this folder":
+
+   ```bash
+   pip install ".[gui]"             # CLI + Qt GUI (PySide6)
+   pip install .                    # CLI only (depends on mutagen)
+   pip install -e ".[gui,dev]"      # development: editable install + pytest
+   ```
+
+   The `dapsync` and `dapsync-gui` commands are then available while the virtual environment
+   is active.
+
+pip can also download and install in one step, straight from GitHub (needs git):
+
 ```bash
-pip install .            # CLI only (depends on mutagen)
-pip install ".[gui]"     # + Qt GUI (PySide6)
-pip install -e ".[gui,dev]"   # development
+pip install "dapsync[gui] @ git+https://github.com/Zipzopzoom/DapSync.git"
 ```
+
+To update later, run `git pull` in the folder (or download the ZIP again) and repeat step 3.
 
 You need **ffmpeg** on your `PATH` for conversion (copying works without it):
 
