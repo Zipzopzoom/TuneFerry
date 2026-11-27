@@ -55,7 +55,7 @@ try:
         QSpinBox,
         QSplitter,
         QStackedWidget,
-    QStyledItemDelegate,
+        QStyledItemDelegate,
         QToolButton,
         QTreeWidget,
         QTreeWidgetItem,
@@ -66,13 +66,21 @@ except ImportError as exc:  # pragma: no cover
     raise ImportError("PySide6 is required for the GUI: pip install 'dapsync[gui]'") from exc
 
 from . import __version__
-from .config import CONVERSION_MODES, MP3_MODES, Profile, ProfileStore, load_profile_file, save_profile_file
+from .config import (
+    CONVERSION_MODES,
+    MP3_MODES,
+    Profile,
+    ProfileStore,
+    load_profile_file,
+    save_profile_file,
+    split_csv,
+)
 from .ffmpeg_download import DownloadCancelled, download_ffmpeg, download_source, install_dir
-from .formats import OUTPUT_FORMATS, SOURCE_FORMATS, find_ffmpeg
+from .formats import OUTPUT_FORMATS, SOURCE_FORMATS, find_ffmpeg, is_lossless
 from .metadata import TAG_FILTER_FIELDS, TagCache, parse_tag_filter
 from .naming import FIELDS, SAMPLE_VALUES, TEMPLATE_PRESETS, TemplateError, render_template
 from .space import SpaceEstimate, format_size
-from .sync import ActionKind, Event, InsufficientSpace, Plan, SyncEngine, SyncError, SyncResult
+from .sync import ActionKind, Cause, Event, InsufficientSpace, Plan, SyncEngine, SyncError, SyncResult, TargetState
 
 SAMPLE_RATES = [None, 44100, 48000, 88200, 96000, 176400, 192000]
 BIT_DEPTHS = [None, 16, 24]
@@ -187,10 +195,6 @@ _set_tokens("light")
 NAV_WIDTH = 190
 
 _FONTS = {"ui": "", "mono": ""}
-
-
-def _csv(text: str) -> list[str]:
-    return [t.strip() for t in text.split(",") if t.strip()]
 
 
 def _resource(name: str) -> str:
@@ -348,9 +352,15 @@ QToolTip {{ background: {t['FIELD']}; color: {t['INK']}; border: 1px solid {t['H
 _SYSTEM_PALETTE_DARK: bool | None = None
 
 
+def _remember_system_palette(app: QApplication) -> None:
+    """Note whether the desktop's palette is dark, before DapSync replaces it."""
+    global _SYSTEM_PALETTE_DARK
+    if _SYSTEM_PALETTE_DARK is None:
+        _SYSTEM_PALETTE_DARK = app.palette().color(QPalette.Window).lightness() < 128
+
+
 def system_prefers_dark(app: QApplication) -> bool:
     """The desktop's colour scheme (Qt 6.5+), else a guess from the palette Qt started with."""
-    global _SYSTEM_PALETTE_DARK
     try:
         scheme = app.styleHints().colorScheme()
         if scheme == Qt.ColorScheme.Dark:
@@ -359,9 +369,8 @@ def system_prefers_dark(app: QApplication) -> bool:
             return False
     except AttributeError:  # pragma: no cover - Qt < 6.5
         pass
-    if _SYSTEM_PALETTE_DARK is None:
-        _SYSTEM_PALETTE_DARK = app.palette().color(QPalette.Window).lightness() < 128
-    return _SYSTEM_PALETTE_DARK
+    _remember_system_palette(app)
+    return bool(_SYSTEM_PALETTE_DARK)
 
 
 def apply_theme(app: QApplication, mode: str = "system") -> str:
@@ -369,9 +378,7 @@ def apply_theme(app: QApplication, mode: str = "system") -> str:
 
     ``mode`` is "system", "light" or "dark"; returns the theme actually applied.
     """
-    global _SYSTEM_PALETTE_DARK
-    if _SYSTEM_PALETTE_DARK is None:  # remember the desktop's palette before replacing it
-        _SYSTEM_PALETTE_DARK = app.palette().color(QPalette.Window).lightness() < 128
+    _remember_system_palette(app)
     name = mode if mode in THEMES else ("dark" if system_prefers_dark(app) else "light")
     _set_tokens(name)
     app.setStyle("Fusion")
@@ -698,15 +705,8 @@ class RuleChips(QWidget):
         errors = []
         rejected = []
         added = False
-        for rule in _csv(self.add_edit.text()):
+        for rule in split_csv(self.add_edit.text()):
             if re.fullmatch(r"\s*\w+\s*=.*", rule):  # looks like a tag rule: check the field name
-                try:
-                    parse_tag_filter(rule)
-                except ValueError as exc:
-                    errors.append(str(exc))
-                    rejected.append(rule)
-                    continue
-            elif self.is_tag_rule(rule):
                 try:
                     parse_tag_filter(rule)
                 except ValueError as exc:
@@ -914,27 +914,17 @@ class SyncWorker(QObject):
 
 # ---------------------------------------------------------------------- library breakdown
 
-_REASON_PREFIXES = ("forced; ", "new; ", "source changed; ", "conversion settings changed; ")
-
-
 def _outcome(action) -> tuple[str, ActionKind]:
     """Describe what happens to a track, in words, for the conversion page's breakdown."""
-    reason = action.reason
-    stripped = True
-    while stripped:
-        stripped = False
-        for prefix in _REASON_PREFIXES:
-            if reason.startswith(prefix):
-                reason, stripped = reason[len(prefix) :], True
     kind = action.kind
     if kind is ActionKind.SKIP:
         if not action.target_rel:
             return "left off the player by your filters", kind
-        if reason == "already on target":
+        if action.target_state is TargetState.FOREIGN:
             return "already on the player, not overwritten", kind
         return "already on the player, up to date", kind
     if kind is ActionKind.COPY:
-        return ("copied as-is, never re-encoded" if reason.startswith("lossy source") else "copied as-is"), kind
+        return ("copied as-is, never re-encoded" if action.cause is Cause.LOSSY_KEPT else "copied as-is"), kind
     job = action.job
     out = job.out_format if job else "?"
     detail = ""
@@ -942,9 +932,9 @@ def _outcome(action) -> tuple[str, ActionKind]:
         detail += f" {job.bit_depth}-bit"
     if job and job.sample_rate:
         detail += f" {job.sample_rate / 1000:g} kHz"
-    if reason.startswith("exceeds player limits"):
+    if action.cause is Cause.TOO_HIRES:
         return f"downsampled to {out}{detail}", kind
-    if "kbps above" in reason and job:
+    if action.cause is Cause.OVER_BITRATE and job:
         return f"re-encoded to {out} at {job.bitrate} kbps", kind
     return f"converted to {out}{detail}", kind
 
@@ -964,8 +954,8 @@ def library_breakdown(plan: Plan, max_specs: int = 4) -> list[tuple[str, str, Ac
         if a.kind is ActionKind.DELETE or not a.source_format:
             continue  # deletions, artwork and other extras
         fmt, _, spec = a.describe_source().partition(" ")
-        if a.source_format in SOURCE_FORMATS and not SOURCE_FORMATS[a.source_format]:
-            spec = ""
+        if not is_lossless(a.source_format):
+            spec = ""  # lossy bitrates vary from file to file
         specs = groups.setdefault(_outcome(a), {}).setdefault(fmt, {})
         specs[spec] = specs.get(spec, 0) + 1
     rows = []
@@ -1022,6 +1012,7 @@ class MainWindow(QMainWindow):
         self._ffmpeg_offer_declined = False
         self._errors = 0
         self._loading = False
+        self.current_name = "default"  # name of the profile shown in the form
         self.setWindowTitle(f"DapSync {__version__}")
         self.resize(1120, 760)
         self.setMinimumSize(860, 600)
@@ -1917,12 +1908,12 @@ class MainWindow(QMainWindow):
         self._settings_changed()
 
     def _collect_profile(self) -> Profile:
-        p = Profile(name=getattr(self, "current_name", "default"))
+        p = Profile(name=self.current_name)
         p.source = self.source_edit.text().strip()
         p.target = self.target_edit.text().strip()
         p.template = self.template_edit.text()
         p.ascii_only = self.ascii_cb.isChecked()
-        p.extras = _csv(self.extras_edit.text())
+        p.extras = split_csv(self.extras_edit.text())
         p.exclude, p.exclude_tags = self.exclude_rules.split()
         p.skip_singles = self.skip_singles_cb.isChecked()
         c = p.conversion
@@ -1975,12 +1966,12 @@ class MainWindow(QMainWindow):
             self._show_page(0)
 
     def _save_profile(self) -> None:
-        if not self.store.exists(getattr(self, "current_name", "")):
+        if not self.store.exists(self.current_name):
             return self._save_profile_as()
         self._store_profile(self._collect_profile())
 
     def _save_profile_as(self) -> None:
-        name, ok = QInputDialog.getText(self, "Save profile as", "Profile name:", text=getattr(self, "current_name", ""))
+        name, ok = QInputDialog.getText(self, "Save profile as", "Profile name:", text=self.current_name)
         if ok and name.strip():
             p = self._collect_profile()
             p.name = name.strip()
@@ -2285,7 +2276,7 @@ class MainWindow(QMainWindow):
         for a in actions:
             color = QColor(KIND_COLORS[a.kind])
             item = QTreeWidgetItem(
-                [a.kind.value.capitalize(), a.target_rel.replace("/", " / "), self._size_text(a), a.reason, a.source_rel]
+                [a.kind.value.capitalize(), a.target_rel.replace("/", " / "), self._size_text(a), a.explanation, a.source_rel]
             )
             item.setData(0, Qt.UserRole, a.kind.value)
             item.setData(1, Qt.UserRole + 1, a.target_rel)

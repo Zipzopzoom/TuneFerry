@@ -6,27 +6,27 @@ pytest.importorskip("PySide6.QtWidgets")
 
 from dapsync.converter import ConversionJob  # noqa: E402
 from dapsync.gui import THEMES, library_breakdown  # noqa: E402
-from dapsync.sync import Action, ActionKind, Plan  # noqa: E402
+from dapsync.sync import Action, ActionKind, Cause, Plan, TargetState  # noqa: E402
 
 
-def track(kind, fmt, reason, rate=None, bits=None, bitrate=None, job=None, target="t"):
-    return Action(kind, target, source_rel=f"x.{fmt}", reason=reason, job=job,
-                  source_format=fmt, sample_rate=rate, bit_depth=bits, bitrate=bitrate)
+def track(kind, fmt, cause, rate=None, bits=None, bitrate=None, job=None, target="t", state=TargetState.NEW):
+    return Action(kind, target, source_rel=f"x.{fmt}", reason=cause.value if cause else "", cause=cause, job=job,
+                  target_state=state, source_format=fmt, sample_rate=rate, bit_depth=bits, bitrate=bitrate)
 
 
 def test_library_breakdown_groups_by_source_and_outcome():
     plan = Plan(Path("/src"), Path("/dst"))
     plan.actions += [
-        track(ActionKind.COPY, "flac", "new; supported format", 44100, 16),
-        track(ActionKind.COPY, "flac", "new; supported format", 96000, 24),
-        track(ActionKind.COPY, "flac", "new; supported format", 44100, 16),
-        track(ActionKind.COPY, "mp3", "new; supported format", bitrate=320),
-        track(ActionKind.COPY, "mp3", "new; supported format", bitrate=192),
-        track(ActionKind.CONVERT, "flac", "new; exceeds player limits (192000 Hz)", 192000, 24,
+        track(ActionKind.COPY, "flac", Cause.SUPPORTED, 44100, 16),
+        track(ActionKind.COPY, "flac", Cause.SUPPORTED, 96000, 24),
+        track(ActionKind.COPY, "flac", Cause.SUPPORTED, 44100, 16),
+        track(ActionKind.COPY, "mp3", Cause.SUPPORTED, bitrate=320),
+        track(ActionKind.COPY, "mp3", Cause.SUPPORTED, bitrate=192),
+        track(ActionKind.CONVERT, "flac", Cause.TOO_HIRES, 192000, 24,
               job=ConversionJob("flac", sample_rate=96000)),
-        track(ActionKind.CONVERT, "dsd", "dsd not supported", 2822400, 1,
+        track(ActionKind.CONVERT, "dsd", Cause.UNSUPPORTED, 2822400, 1,
               job=ConversionJob("flac", sample_rate=88200, bit_depth=24)),
-        track(ActionKind.SKIP, "flac", "single (only track of its album)", 44100, 16, target=""),
+        track(ActionKind.SKIP, "flac", None, 44100, 16, target="", state=None),
         Action(ActionKind.COPY, "cover.jpg", source_rel="cover.jpg", reason="extra file"),
         Action(ActionKind.DELETE, "old.mp3", reason="no longer in source/plan"),
     ]

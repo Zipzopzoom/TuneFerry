@@ -67,9 +67,9 @@ def test_mp3_vbr_only_applies_to_mp3_output():
 
 
 def test_lame_vbr_levels():
-    from dapsync.converter import _lame_vbr_quality
+    from dapsync.converter import lame_vbr_quality
 
-    assert [_lame_vbr_quality(b) for b in (32, 128, 192, 224, 256, 320)] == [9, 6, 2, 2, 0, 0]
+    assert [lame_vbr_quality(b) for b in (32, 128, 192, 224, 256, 320)] == [9, 6, 2, 2, 0, 0]
 
 
 @pytest.mark.parametrize(

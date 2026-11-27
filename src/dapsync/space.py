@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from .converter import ConversionJob, _lame_vbr_quality, _vorbis_quality
+from .converter import LAME_VBR_LEVEL_KBPS, VORBIS_LEVEL_KBPS, ConversionJob, lame_vbr_quality, vorbis_quality
 from .formats import OUTPUT_FORMATS
 from .metadata import TrackInfo
 
@@ -27,10 +27,6 @@ UNCERTAINTY_ABR = 0.05  # AAC, Opus: nominally VBR but held close to the target 
 UNCERTAINTY_VBR = 0.08  # LAME -V, Vorbis -q: depends on how dense the music is
 UNCERTAINTY_LOSSLESS = 0.15
 UNCERTAINTY_UNKNOWN = 0.50
-
-# Typical average stereo bitrate (kbps) of each LAME -V level / Vorbis -q level.
-_LAME_VBR_AVG = {0: 245, 1: 225, 2: 190, 3: 175, 4: 165, 5: 130, 6: 115, 7: 100, 8: 85, 9: 65}
-_VORBIS_AVG = {0: 64, 1: 80, 2: 96, 3: 112, 4: 128, 5: 160, 6: 192, 7: 224, 8: 256, 9: 320, 10: 500}
 
 _TAG_BYTES = 4096  # text tags and container headers of a converted file
 _COMPRESSED_LOSSLESS = ("flac", "alac", "ape", "wavpack")
@@ -56,9 +52,9 @@ def estimate_output_size(info: TrackInfo, job: ConversionJob, src_size: int) -> 
     if not fmt.lossless:
         bitrate = min(job.bitrate, fmt.max_bitrate or job.bitrate)
         if job.out_format == "mp3" and job.vbr:
-            kbps, unc = _LAME_VBR_AVG[_lame_vbr_quality(job.bitrate)], UNCERTAINTY_VBR
+            kbps, unc = LAME_VBR_LEVEL_KBPS[lame_vbr_quality(job.bitrate)], UNCERTAINTY_VBR
         elif job.out_format == "ogg":
-            kbps, unc = _VORBIS_AVG[_vorbis_quality(job.bitrate)], UNCERTAINTY_VBR
+            kbps, unc = VORBIS_LEVEL_KBPS[vorbis_quality(job.bitrate)], UNCERTAINTY_VBR
         elif job.out_format in ("aac", "opus"):
             kbps, unc = bitrate, UNCERTAINTY_ABR
         else:
@@ -67,12 +63,12 @@ def estimate_output_size(info: TrackInfo, job: ConversionJob, src_size: int) -> 
 
     rate = job.sample_rate or info.sample_rate or 44100
     channels = info.channels or 2
-    bits = job.bit_depth or (info.bits_per_sample if info.bits_per_sample and info.bits_per_sample >= 8 else 16)
+    bits = job.bit_depth or info.bit_depth or 16
     pcm = duration * rate * channels * bits / 8
     if job.out_format in ("wav", "aiff"):
         return int(pcm) + _TAG_BYTES, UNCERTAINTY_CBR
 
-    src_bits = info.bits_per_sample if info.bits_per_sample and info.bits_per_sample >= 8 else None
+    src_bits = info.bit_depth
     if info.format in _COMPRESSED_LOSSLESS and info.sample_rate and src_bits:
         # Keep the source's compressed bits per sample; dropping bit depth removes mostly
         # incompressible low-order bits, so subtract them (but never below a sane minimum).
@@ -191,7 +187,7 @@ class SpaceEstimate:
         return text
 
 
-def estimate_space(plan: Plan, *, workers: int, atomic_writes: bool) -> SpaceEstimate:
+def estimate_space(plan: Plan, *, parallel_writes: int, atomic_writes: bool) -> SpaceEstimate:
     from .sync import ActionKind
 
     free, cluster = disk_info(plan.target_root) if plan.target_root.is_dir() else (None, 4096)
@@ -224,6 +220,6 @@ def estimate_space(plan: Plan, *, workers: int, atomic_writes: bool) -> SpaceEst
     est.write_bytes += len(new_dirs) * cluster  # each new folder takes at least one unit
     if atomic_writes and replaced_sizes:
         # A replaced file stays until its new version, written to a temporary file next to
-        # it, is renamed over it: up to one old file per parallel worker is still there.
-        est.headroom_bytes = sum(sorted(replaced_sizes, reverse=True)[: max(1, workers)])
+        # it, is renamed over it: up to one old file per parallel write is still there.
+        est.headroom_bytes = sum(sorted(replaced_sizes, reverse=True)[: max(1, parallel_writes)])
     return est

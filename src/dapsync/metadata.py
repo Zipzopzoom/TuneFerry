@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import logging
 import os
@@ -52,6 +53,11 @@ class TrackInfo:
     meta_bytes: int = 0
     error: str | None = None
 
+    @property
+    def bit_depth(self) -> int | None:
+        """Bits per sample, or None when unknown or meaningless (DSD reports 1, lossy 0)."""
+        return self.bits_per_sample if self.bits_per_sample and self.bits_per_sample >= 8 else None
+
     def to_json(self) -> dict:
         return asdict(self)
 
@@ -60,20 +66,8 @@ class TrackInfo:
         return cls(**data)
 
 
-def _first_text(value) -> str | None:
-    if hasattr(value, "text"):  # ID3 frame
-        value = value.text
-    if isinstance(value, (list, tuple)):
-        value = value[0] if value else None
-    if value is None:
-        return None
-    if hasattr(value, "value"):  # ASF attribute
-        value = value.value
-    text = str(value).split("\0")[0].strip()  # APEv2 multi-values are NUL separated
-    return text or None
-
-
 def _all_texts(value) -> list[str]:
+    """All non-empty texts of a raw tag value, whatever tag system it comes from."""
     if hasattr(value, "text"):  # ID3 frame
         value = value.text
     values = value if isinstance(value, (list, tuple)) else [value]
@@ -86,22 +80,31 @@ def _all_texts(value) -> list[str]:
     return out
 
 
-def multi_tag_values(raw_tags) -> dict[str, list[str]]:
-    """Normalised tag name -> all its values, for tags that have more than one."""
+def _lowered_items(raw_tags, *, skip_empty: bool = False) -> dict[str, object]:
+    """Raw tags keyed by lowercase name; the first (non-empty) of several spellings wins."""
     try:
         items = list(raw_tags.items()) if raw_tags is not None else []
     except (AttributeError, TypeError):
         items = []
     lowered: dict[str, object] = {}
     for key, value in items:
-        lowered.setdefault(str(key).lower(), value)
+        if not (skip_empty and not _all_texts(value)):
+            lowered.setdefault(str(key).lower(), value)
+    return lowered
+
+
+def _first_alias(lowered: dict[str, object], aliases: tuple[str, ...]) -> object | None:
+    return next((lowered[a] for a in aliases if a in lowered), None)
+
+
+def multi_tag_values(raw_tags) -> dict[str, list[str]]:
+    """Normalised tag name -> all its values, for tags that have more than one."""
+    lowered = _lowered_items(raw_tags)
     result: dict[str, list[str]] = {}
     for name, aliases in TAG_ALIASES.items():
-        alias = next((a for a in aliases if a in lowered), None)
-        if alias is not None:
-            values = _all_texts(lowered[alias])
-            if len(values) > 1:
-                result[name] = values
+        values = _all_texts(_first_alias(lowered, aliases))
+        if len(values) > 1:
+            result[name] = values
     return result
 
 
@@ -136,8 +139,6 @@ def parse_tag_filter(rule: str) -> tuple[str, str]:
 
 def matching_tag_filter(info: TrackInfo, rules: list[str]) -> str | None:
     """Return the first rule matching the track's tags (case-insensitive glob), or None."""
-    import fnmatch
-
     for rule in rules:
         name, pattern = parse_tag_filter(rule)
         pattern = _fold(pattern)
@@ -160,25 +161,12 @@ def _split_number(text: str | None) -> tuple[int | None, int | None]:
 
 
 def normalize_tags(raw_tags) -> dict[str, str | int]:
-    lowered: dict[str, str] = {}
-    if raw_tags is not None:
-        try:
-            items = list(raw_tags.items())
-        except (AttributeError, TypeError):
-            items = []
-        for key, value in items:
-            key = str(key).lower()
-            if key not in lowered:
-                text = _first_text(value)
-                if text is not None:
-                    lowered[key] = text
-
+    lowered = _lowered_items(raw_tags, skip_empty=True)
     tags: dict[str, str | int] = {}
     for name, aliases in TAG_ALIASES.items():
-        for alias in aliases:
-            if alias in lowered:
-                tags[name] = lowered[alias]
-                break
+        texts = _all_texts(_first_alias(lowered, aliases))
+        if texts:
+            tags[name] = texts[0]
 
     for num, total in (("track", "tracktotal"), ("disc", "disctotal")):
         n, t = _split_number(tags.get(num))  # type: ignore[arg-type]

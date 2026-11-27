@@ -12,9 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import mutagen
+from mutagen import id3
+from mutagen.easymp4 import EasyMP4
 from mutagen.flac import Picture
+from mutagen.id3 import PictureType
+from mutagen.mp4 import MP4Cover
 
-from .formats import LOSSY_MAX_SAMPLE_RATE, OUTPUT_FORMATS, pick_encoder, subprocess_flags
+from .formats import OUTPUT_FORMATS, pick_encoder, subprocess_flags
 
 log = logging.getLogger(__name__)
 
@@ -36,13 +40,18 @@ class ConversionJob:
     vbr: bool = False  # MP3 only: LAME VBR (-q:a) targeting ``bitrate`` instead of CBR
     compact_tags: bool = False  # MP3 only: minimal ID3 tag for car stereos (see write_compact_id3)
 
+    @property
+    def compact_mp3(self) -> bool:
+        """Compact tags only apply to MP3 output."""
+        return self.compact_tags and self.out_format == "mp3"
+
     def signature(self) -> str:
         """Settings that affect the output file; stored in the manifest to detect changes."""
         bitrate = "" if OUTPUT_FORMATS[self.out_format].lossless else self.bitrate
         sig = f"{self.out_format}:{bitrate}:{self.sample_rate or ''}:{self.bit_depth or ''}"
         if self.vbr:
             sig += ":vbr"
-        if self.compact_tags and self.out_format == "mp3":
+        if self.compact_mp3:
             sig += ":compact"
         return sig
 
@@ -61,28 +70,20 @@ def capped_sample_rate(source_rate: int | None, limit: int | None) -> int | None
     return limit
 
 
-_VORBIS_QUALITY = ((64, 0), (80, 1), (96, 2), (112, 3), (128, 4), (160, 5), (192, 6), (224, 7), (256, 8), (320, 9))
+# libvorbis quality level -> nominal stereo bitrate (kbps).
+VORBIS_LEVEL_KBPS = {0: 64, 1: 80, 2: 96, 3: 112, 4: 128, 5: 160, 6: 192, 7: 224, 8: 256, 9: 320, 10: 500}
+# LAME -V level -> typical average stereo bitrate (kbps).
+LAME_VBR_LEVEL_KBPS = {9: 65, 8: 85, 7: 100, 6: 115, 5: 130, 4: 165, 3: 175, 2: 190, 1: 225, 0: 245}
 
 
-def _vorbis_quality(bitrate: int) -> int:
-    """Nominal stereo bitrate -> libvorbis quality level (0-10)."""
-    for kbps, q in _VORBIS_QUALITY:
-        if bitrate <= kbps:
-            return q
-    return 10
+def vorbis_quality(bitrate: int) -> int:
+    """Nominal stereo bitrate -> the lowest libvorbis quality level (0-10) that reaches it."""
+    return next((q for q, kbps in sorted(VORBIS_LEVEL_KBPS.items()) if bitrate <= kbps), 10)
 
 
-# LAME VBR presets: (approximate average stereo kbps, -V level), ascending.
-_LAME_VBR = ((65, 9), (85, 8), (100, 7), (115, 6), (130, 5), (165, 4), (175, 3), (190, 2), (225, 1), (245, 0))
-
-
-def _lame_vbr_quality(bitrate: int) -> int:
+def lame_vbr_quality(bitrate: int) -> int:
     """Target kbps -> the highest-quality LAME -V level whose typical average fits within it."""
-    level = 9
-    for kbps, v in _LAME_VBR:
-        if kbps <= bitrate:
-            level = v
-    return level
+    return min((v for v, kbps in LAME_VBR_LEVEL_KBPS.items() if kbps <= bitrate), default=9)
 
 
 def build_command(ffmpeg: str, src: Path, dst: Path, job: ConversionJob, *, with_cover: bool = True) -> list[str]:
@@ -91,17 +92,16 @@ def build_command(ffmpeg: str, src: Path, dst: Path, job: ConversionJob, *, with
     if encoder is None:
         raise ConversionError(f"ffmpeg has no encoder for {fmt.description}")
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src)]
-    compact = job.compact_tags and job.out_format == "mp3"
     # Compact tags are written from scratch afterwards, so copy nothing from the source.
-    cmd += ["-map", "0:a:0", "-map_metadata", "-1" if compact else "0"]
-    if with_cover and fmt.ffmpeg_cover and not compact:
+    cmd += ["-map", "0:a:0", "-map_metadata", "-1" if job.compact_mp3 else "0"]
+    if with_cover and fmt.ffmpeg_cover and not job.compact_mp3:
         cmd += ["-map", "0:v:0?", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
     cmd += ["-c:a", encoder]
     if job.out_format == "ogg":
         # libvorbis is best (and most robust) in VBR quality mode; map kbps -> -q:a.
-        cmd += ["-q:a", str(_vorbis_quality(job.bitrate))]
+        cmd += ["-q:a", str(vorbis_quality(job.bitrate))]
     elif job.out_format == "mp3" and job.vbr:
-        cmd += ["-q:a", str(_lame_vbr_quality(job.bitrate))]
+        cmd += ["-q:a", str(lame_vbr_quality(job.bitrate))]
     elif not fmt.lossless:
         cmd += ["-b:a", f"{min(int(job.bitrate), fmt.max_bitrate or 10**6)}k"]
     if job.sample_rate and job.out_format != "opus":  # libopus always runs at 48 kHz
@@ -156,7 +156,7 @@ def convert(
         if code != 0:
             raise ConversionError(_first_error(err) or f"ffmpeg exited with code {code}")
     try:
-        if job.compact_tags and job.out_format == "mp3":
+        if job.compact_mp3:
             write_compact_id3(dst, tags, extract_cover(src), ffmpeg)
             return
         write_tags(dst, job.out_format, tags)
@@ -175,13 +175,6 @@ def _first_error(stderr: str) -> str:
         if line:
             return line
     return ""
-
-
-def lossy_rate_cap(source_rate: int | None) -> int | None:
-    """Lossy encoders top out at 48 kHz; pick the matching rate family."""
-    if source_rate and source_rate > LOSSY_MAX_SAMPLE_RATE:
-        return 44100 if source_rate % 44100 == 0 else 48000
-    return None
 
 
 # ---------------------------------------------------------------- tagging
@@ -211,8 +204,6 @@ def write_tags(path: Path, out_format: str, tags: dict) -> None:
     simple = {k: str(tags[k]) for k in _ID3_FRAMES if tags.get(k)}
 
     if out_format in ("mp3", "wav", "aiff"):
-        from mutagen import id3
-
         audio = mutagen.File(path)
         if audio is None:
             return
@@ -232,8 +223,6 @@ def write_tags(path: Path, out_format: str, tags: dict) -> None:
         return
 
     if out_format in ("aac", "alac"):
-        from mutagen.easymp4 import EasyMP4
-
         audio = EasyMP4(path)
         for key, value in simple.items():
             audio[key] = [value]
@@ -295,8 +284,6 @@ def _shrink_cover_cached(ffmpeg: str, data: bytes, size: int) -> bytes | None:
 
 def write_compact_id3(path: Path, tags: dict, cover: tuple[bytes, str] | None, ffmpeg: str | None) -> None:
     """Replace the MP3's tags with a minimal ID3v2.3 tag (core fields, small front cover) plus ID3v1."""
-    from mutagen import id3
-
     tag = id3.ID3()
     for key, frame_id in _ID3_FRAMES.items():
         if tags.get(key):
@@ -306,9 +293,14 @@ def write_compact_id3(path: Path, tags: dict, cover: tuple[bytes, str] | None, f
     if disc := _number(tags.get("disc"), tags.get("disctotal")):
         tag.add(_id3_text(id3.TPOS, disc))
     if cover and (small := shrink_cover(ffmpeg, cover[0])):
-        tag.add(id3.APIC(encoding=0, mime="image/jpeg", type=id3.PictureType.COVER_FRONT, desc="", data=small))
+        tag.add(id3.APIC(encoding=0, mime="image/jpeg", type=PictureType.COVER_FRONT, desc="", data=small))
     id3.delete(path)  # drop the existing ID3v2 and ID3v1 tags
     tag.save(path, v2_version=3, v1=2)
+
+
+def _front_cover(pictures: list):
+    """The front cover among embedded pictures, else the first one."""
+    return next((p for p in pictures if p.type == PictureType.COVER_FRONT), pictures[0])
 
 
 def extract_cover(path: Path) -> tuple[bytes, str] | None:
@@ -321,7 +313,7 @@ def extract_cover(path: Path) -> tuple[bytes, str] | None:
         return None
     pictures = getattr(audio, "pictures", None)  # FLAC
     if pictures:
-        pic = next((p for p in pictures if p.type == 3), pictures[0])
+        pic = _front_cover(pictures)
         return pic.data, pic.mime
     tags = audio.tags
     if tags is None:
@@ -329,12 +321,10 @@ def extract_cover(path: Path) -> tuple[bytes, str] | None:
     if hasattr(tags, "getall"):  # ID3
         apics = tags.getall("APIC")
         if apics:
-            pic = next((p for p in apics if p.type == 3), apics[0])
+            pic = _front_cover(apics)
             return pic.data, pic.mime
     covr = tags.get("covr") if hasattr(tags, "get") else None  # MP4
     if covr:
-        from mutagen.mp4 import MP4Cover
-
         img = covr[0]
         mime = "image/png" if getattr(img, "imageformat", None) == MP4Cover.FORMAT_PNG else "image/jpeg"
         return bytes(img), mime
@@ -358,7 +348,7 @@ def embed_cover(path: Path, out_format: str, data: bytes, mime: str) -> None:
     if audio is None:
         return
     pic = Picture()
-    pic.type = 3
+    pic.type = PictureType.COVER_FRONT
     pic.mime = mime
     pic.desc = "Cover"
     pic.data = data

@@ -28,6 +28,11 @@ DEFAULT_SUPPORTED = ["mp3", "aac", "flac", "ogg", "opus", "wav"]
 DEFAULT_EXTRAS = ["cover.jpg", "cover.png", "folder.jpg", "folder.png", "front.jpg", "front.png"]
 
 
+def split_csv(text: str) -> list[str]:
+    """'a, b,,c' -> ['a', 'b', 'c']: how list settings are typed on the command line and in the GUI."""
+    return [v.strip() for v in text.split(",") if v.strip()]
+
+
 @dataclass
 class ConversionSettings:
     mode: str = "unsupported"

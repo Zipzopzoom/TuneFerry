@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import signal
 import sys
@@ -10,17 +11,21 @@ import threading
 from pathlib import Path
 
 from . import __version__
-from .config import CONVERSION_MODES, MP3_MODES, Profile, ProfileStore, load_profile_file, save_profile_file
+from .config import (
+    CONVERSION_MODES,
+    MP3_MODES,
+    Profile,
+    ProfileStore,
+    load_profile_file,
+    save_profile_file,
+    split_csv,
+)
 from .formats import OUTPUT_FORMATS, SOURCE_FORMATS, available_encoders, find_ffmpeg, pick_encoder
 from .metadata import TagCache
 from .naming import FIELDS, SAMPLE_VALUES, TEMPLATE_PRESETS, TemplateError, render_template
 from .sync import ActionKind, Event, InsufficientSpace, SyncEngine, SyncError
 
 EXIT_OK, EXIT_FAILURES, EXIT_USAGE, EXIT_CANCELLED = 0, 1, 2, 130
-
-
-def _csv(value: str) -> list[str]:
-    return [v.strip() for v in value.split(",") if v.strip()]
 
 
 def _optional_int(value: str) -> int | None:
@@ -38,7 +43,7 @@ def add_profile_options(p: argparse.ArgumentParser) -> None:
     g.add_argument("-f", "--format", dest="target_format", choices=list(OUTPUT_FORMATS), help="conversion target format")
     g.add_argument("-b", "--bitrate", type=int, help="bitrate in kbps for lossy formats")
     g.add_argument("--mp3-mode", choices=list(MP3_MODES), help="MP3 encoding: constant or variable bitrate")
-    g.add_argument("--supported", type=_csv, metavar="FMT,...", help="formats the player plays natively")
+    g.add_argument("--supported", type=split_csv, metavar="FMT,...", help="formats the player plays natively")
     # SUPPRESS: the attribute only exists if the flag was given, since "none" is a valid value.
     g.add_argument("--max-sample-rate", type=_optional_int, default=argparse.SUPPRESS, metavar="HZ|none",
                    help="down-convert audio above this sample rate")
@@ -49,11 +54,11 @@ def add_profile_options(p: argparse.ArgumentParser) -> None:
                    help="re-encode lossy files above the bitrate even if the player supports them")
     g.add_argument("--compact-tags", action=argparse.BooleanOptionalAction, default=None,
                    help="minimal MP3 tags (core fields, small cover, ID3v1) for car stereos")
-    g.add_argument("--extras", type=_csv, metavar="GLOB,...", help="extra files to copy with albums, e.g. cover.jpg")
-    g.add_argument("--exclude", type=_csv, metavar="GLOB,...", help="source paths to ignore")
+    g.add_argument("--extras", type=split_csv, metavar="GLOB,...", help="extra files to copy with albums, e.g. cover.jpg")
+    g.add_argument("--exclude", type=split_csv, metavar="GLOB,...", help="source paths to ignore")
     g.add_argument("--delete-orphans", action=argparse.BooleanOptionalAction, default=None,
                    help="delete files dapsync previously wrote that are no longer in the source")
-    g.add_argument("--exclude-tags", type=_csv, metavar="FIELD=GLOB,...",
+    g.add_argument("--exclude-tags", type=split_csv, metavar="FIELD=GLOB,...",
                    help="skip tracks whose tags match, e.g. genre=*christmas*,album=*xmas*")
     g.add_argument("--skip-singles", action=argparse.BooleanOptionalAction, default=None,
                    help="leave out tracks that are the only track of their album")
@@ -168,7 +173,7 @@ def cmd_sync(args: argparse.Namespace, store: ProfileStore) -> int:
         if args.dry_run and args.verbose >= 2:
             for a in plan.actions:
                 if a.kind is ActionKind.SKIP:
-                    print(f"skip     {a.target_rel}  [{a.reason}]")
+                    print(f"skip     {a.target_rel}  [{a.explanation}]")
         if args.dry_run and verbosity >= 0 and args.verbose < 1:
             reporter.verbosity = 1  # show the planned actions in a dry run
         result = engine.execute(plan)
@@ -205,8 +210,6 @@ def cmd_profile(args: argparse.Namespace, store: ProfileStore) -> int:
         print(store.directory)
         return EXIT_OK
     if action == "show":
-        import json
-
         print(json.dumps(store.load(args.name).to_dict(), indent=2, ensure_ascii=False))
         return EXIT_OK
     if action == "delete":

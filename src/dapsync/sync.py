@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path, PurePosixPath
-from typing import Callable
+from typing import Callable, NamedTuple
 
 from .config import ConversionSettings, Profile
 from .converter import (
@@ -30,11 +30,10 @@ from .converter import (
     capped_sample_rate,
     convert,
     extract_cover,
-    lossy_rate_cap,
     write_compact_id3,
 )
-from .formats import EXTENSION_FORMATS, OUTPUT_FORMATS, find_ffmpeg, is_lossless, pick_encoder
-from .metadata import TagCache, TrackInfo, matching_tag_filter
+from .formats import EXTENSION_FORMATS, LOSSY_MAX_SAMPLE_RATE, OUTPUT_FORMATS, find_ffmpeg, is_lossless, pick_encoder
+from .metadata import TagCache, TrackInfo, matching_tag_filter, read_track_info
 from .space import SpaceEstimate, estimate_output_size, estimate_space
 from .naming import TemplateError, build_values, render_template, sanitize_component
 from .paths import user_cache_dir
@@ -65,13 +64,37 @@ class ActionKind(str, Enum):
     DELETE = "delete"
 
 
+class Cause(str, Enum):
+    """Why plan_conversion copies or converts a track."""
+
+    COPY_MODE = "copy mode"
+    SUPPORTED = "supported format"
+    ALREADY_TARGET_FORMAT = "already target format"
+    LOSSY_KEPT = "lossy source, not re-encoded"
+    TOO_HIRES = "exceeds player limits"
+    OVER_BITRATE = "above the bitrate"
+    UNSUPPORTED = "format not supported"
+    CONVERT_ALL = "converting everything"
+
+
+class TargetState(str, Enum):
+    """What is at the target path now, and therefore whether the file is written."""
+
+    NEW = "new"
+    FORCED = "forced"
+    SOURCE_CHANGED = "source changed"
+    SETTINGS_CHANGED = "conversion settings changed"
+    FOREIGN = "already on target"  # a file dapsync did not write: never overwritten
+    UP_TO_DATE = "up to date"
+
+
 @dataclass
 class Action:
     kind: ActionKind
     target_rel: str
     source: Path | None = None
     source_rel: str = ""
-    reason: str = ""
+    reason: str = ""  # why the track is copied, converted or left out, in words
     job: ConversionJob | None = None
     tags: dict = field(default_factory=dict)
     size: int = 0
@@ -84,6 +107,16 @@ class Action:
     sample_rate: int | None = None
     bit_depth: int | None = None
     bitrate: int | None = None  # kbps
+    cause: Cause | None = None  # audio copies and conversions only
+    target_state: TargetState | None = None  # set when the target was checked
+
+    @property
+    def explanation(self) -> str:
+        """The reason together with the state of the target, e.g. 'new; supported format'."""
+        state = self.target_state
+        if state in (TargetState.FOREIGN, TargetState.UP_TO_DATE):
+            return state.value  # nothing is written, so the reason does not matter
+        return f"{state.value}; {self.reason}" if state else self.reason
 
     def describe_source(self) -> str:
         """E.g. 'flac 24/96', 'dsd64', 'mp3 320 kbps', or just the format when details are unknown."""
@@ -211,17 +244,22 @@ class Manifest:
 
 def _track_details(info: TrackInfo) -> dict:
     """The source track's format and resolution, as stored on its plan action."""
-    bits = info.bits_per_sample if info.bits_per_sample and info.bits_per_sample >= 8 else None
-    return {"source_format": info.format, "sample_rate": info.sample_rate, "bit_depth": bits, "bitrate": info.bitrate}
+    return {"source_format": info.format, "sample_rate": info.sample_rate, "bit_depth": info.bit_depth, "bitrate": info.bitrate}
 
 
-def plan_conversion(info: TrackInfo, conv: ConversionSettings) -> tuple[ConversionJob | None, str]:
-    """Decide whether a track is copied (None) or converted (job), and why."""
+class Decision(NamedTuple):
+    job: ConversionJob | None  # None = copy
+    cause: Cause
+    reason: str  # the cause in words, with details
+
+
+def plan_conversion(info: TrackInfo, conv: ConversionSettings) -> Decision:
+    """Decide whether a track is copied (no job) or converted, and why."""
     src = info.format
     if conv.mode == "copy":
-        return None, "copy mode"
+        return Decision(None, Cause.COPY_MODE, Cause.COPY_MODE.value)
 
-    bits = info.bits_per_sample if info.bits_per_sample and info.bits_per_sample >= 8 else None
+    bits = info.bit_depth
     rate_cap = capped_sample_rate(info.sample_rate, conv.max_sample_rate)
     depth_cap = conv.max_bit_depth if (conv.max_bit_depth and bits and bits > conv.max_bit_depth) else None
     too_hires = bool(rate_cap or depth_cap)
@@ -235,29 +273,29 @@ def plan_conversion(info: TrackInfo, conv: ConversionSettings) -> tuple[Conversi
 
     if not too_hires and not over_bitrate:
         if conv.mode == "unsupported" and supported:
-            return None, "supported format"
+            return Decision(None, Cause.SUPPORTED, Cause.SUPPORTED.value)
         if conv.mode == "all":
             if src == conv.target_format:
-                return None, "already target format"
+                return Decision(None, Cause.ALREADY_TARGET_FORMAT, Cause.ALREADY_TARGET_FORMAT.value)
             if supported and conv.avoid_lossy_transcode and not is_lossless(src):
-                return None, "lossy source, not re-encoded"
+                return Decision(None, Cause.LOSSY_KEPT, Cause.LOSSY_KEPT.value)
 
     out = conv.target_format
     if conv.mode == "unsupported" and supported and src in OUTPUT_FORMATS:
         out = src  # only the resolution needs reducing, keep the format
 
     if too_hires:
-        reason = "exceeds player limits"
+        cause, reason = Cause.TOO_HIRES, Cause.TOO_HIRES.value
         if rate_cap:
             reason += f" ({info.sample_rate} Hz)"
         if depth_cap:
             reason += f" ({bits} bit)"
     elif over_bitrate:
-        reason = f"{info.bitrate} kbps above {conv.bitrate} kbps"
+        cause, reason = Cause.OVER_BITRATE, f"{info.bitrate} kbps above {conv.bitrate} kbps"
     elif not supported:
-        reason = f"{src} not supported"
+        cause, reason = Cause.UNSUPPORTED, f"{src} not supported"
     else:
-        reason = f"converting {src} to {out}"
+        cause, reason = Cause.CONVERT_ALL, f"converting {src} to {out}"
 
     if src == "dsd" and not rate_cap:
         rate_cap = capped_sample_rate(info.sample_rate, DSD_DEFAULT_MAX_RATE)
@@ -271,11 +309,11 @@ def plan_conversion(info: TrackInfo, conv: ConversionSettings) -> tuple[Conversi
         else:
             bit_depth = 16 if bits else None
     else:
-        candidates = [r for r in (rate_cap, lossy_rate_cap(info.sample_rate)) if r]
+        candidates = [r for r in (rate_cap, capped_sample_rate(info.sample_rate, LOSSY_MAX_SAMPLE_RATE)) if r]
         sample_rate = min(candidates) if candidates else None
         bit_depth = None
     vbr = out == "mp3" and conv.mp3_mode == "vbr"
-    return ConversionJob(out, int(conv.bitrate), sample_rate, bit_depth, vbr, conv.compact_tags), reason
+    return Decision(ConversionJob(out, int(conv.bitrate), sample_rate, bit_depth, vbr, conv.compact_tags), cause, reason)
 
 
 def _matches(patterns: list[str], rel: str, name: str) -> bool:
@@ -304,6 +342,12 @@ def find_singles(tracks: list[tuple[str, TrackInfo]]) -> set[str]:
         if key is not None:
             counts[key] += 1
     return {rel for rel, key in keys.items() if key is None or counts[key] == 1}
+
+
+class SourceFile(NamedTuple):
+    path: Path
+    rel: str  # POSIX path relative to the source root
+    st: os.stat_result
 
 
 def _file_size(path: Path) -> int | None:
@@ -394,6 +438,54 @@ class SyncEngine:
     # ------------------------------------------------------------------ planning
 
     def build_plan(self) -> Plan:
+        source_root, target_root = self._check_folders()
+        plan = Plan(source_root, target_root, ffmpeg=find_ffmpeg(self.profile.ffmpeg or None))
+        self.manifest = Manifest(target_root)
+
+        self._phase("Scanning source")
+        audio_files, extras = self._scan(source_root)
+        self._log(f"Found {len(audio_files)} audio files in {source_root}")
+        if self.cancel.is_set():
+            raise SyncError("cancelled")
+
+        self._phase("Reading tags")
+        infos = self._read_infos(audio_files)
+
+        self._phase("Planning")
+        taken: set[str] = set()  # casefolded target paths already planned
+        target_dirs: dict[str, set[str]] = defaultdict(set)  # source folder -> its target folders
+        left_out = self._left_out(audio_files, infos)
+        for f, info in zip(audio_files, infos):
+            if f.rel in left_out:
+                # Not part of the plan's targets, so a copy from an earlier sync counts as an orphan.
+                plan.actions.append(
+                    Action(ActionKind.SKIP, "", source=f.path, source_rel=f.rel, reason=left_out[f.rel],
+                           size=f.st.st_size, mtime_ns=f.st.st_mtime_ns, **_track_details(info))
+                )
+                continue
+            action = self._plan_track(plan, f, info, taken)
+            if action is not None:
+                parent = str(PurePosixPath(action.target_rel).parent)
+                if parent != ".":
+                    target_dirs[str(PurePosixPath(f.rel).parent)].add(parent)
+                plan.actions.append(self._check_target(action, target_root))
+
+        plan.actions += self._plan_extras(extras, target_dirs, taken, target_root)
+        if self.profile.delete_orphans:
+            plan.actions += self._plan_deletions(bool(audio_files), taken, target_root)
+        self._check_encoders(plan)
+
+        plan.space = estimate_space(plan, parallel_writes=WRITE_SLOTS, atomic_writes=self.profile.atomic_writes)
+        if plan.space.status == "tight":
+            plan.warnings.append(f"the target may run out of space: {plan.space.summary()}")
+        for w in plan.warnings:
+            self._log(w, logging.WARNING)
+        self._log(f"Plan: {plan.summary()}")
+        self._log(plan.space.summary())
+        return plan
+
+    def _check_folders(self) -> tuple[Path, Path]:
+        """Validate the profile; return the resolved source and target folders."""
         p = self.profile
         errors = p.validate()
         if errors:
@@ -410,128 +502,111 @@ class SyncEngine:
                 )
             if not self.dry_run:
                 target_root.mkdir(parents=True)
+        return source_root, target_root
 
-        plan = Plan(source_root, target_root, ffmpeg=find_ffmpeg(p.ffmpeg or None))
-        self.manifest = Manifest(target_root)
-
-        self._phase("Scanning source")
-        audio_files, extras = self._scan(source_root)
-        self._log(f"Found {len(audio_files)} audio files in {source_root}")
-        if self.cancel.is_set():
-            raise SyncError("cancelled")
-
-        self._phase("Reading tags")
-        infos = self._read_infos(audio_files)
-
-        self._phase("Planning")
-        taken: set[str] = set()
-        target_dirs: dict[str, set[str]] = defaultdict(set)
-        tpl_kwargs = {"ascii_only": p.ascii_only, "max_component_bytes": p.max_component_bytes}
-        tag_excluded = {}
+    def _left_out(self, audio_files: list[SourceFile], infos: list[TrackInfo]) -> dict[str, str]:
+        """Source paths of tracks the filters leave off the target -> the reason."""
+        p = self.profile
+        left_out: dict[str, str] = {}
         if p.exclude_tags:
-            for (_, rel, _), info in zip(audio_files, infos):
+            for f, info in zip(audio_files, infos):
                 if rule := matching_tag_filter(info, p.exclude_tags):
-                    tag_excluded[rel] = rule
-        # Albums are judged by the tracks that are actually synced.
-        singles = (
-            find_singles([(rel, info) for (_, rel, _), info in zip(audio_files, infos) if rel not in tag_excluded])
-            if p.skip_singles
-            else set()
+                    left_out[f.rel] = f"excluded by tag filter {rule}"
+        if p.skip_singles:
+            # Albums are judged by the tracks that are actually synced.
+            kept = [(f.rel, info) for f, info in zip(audio_files, infos) if f.rel not in left_out]
+            by_rel = dict(kept)
+            for rel in find_singles(kept):
+                has_album = by_rel[rel].tags.get("album")
+                left_out[rel] = "single (only track of its album)" if has_album else "single (no album tag)"
+        return left_out
+
+    def _plan_track(self, plan: Plan, f: SourceFile, info: TrackInfo, taken: set[str]) -> Action | None:
+        """Copy or convert one audio track; None if its target name cannot be built."""
+        p = self.profile
+        if info.error:
+            plan.warnings.append(f"{f.rel}: could not read tags ({info.error}), using file name")
+        job, cause, reason = plan_conversion(info, p.conversion)
+        out_name = job.out_format if job else info.format
+        ext = OUTPUT_FORMATS[job.out_format].extension if job else f.path.suffix.lower()
+        values = build_values(info.tags, PurePosixPath(f.rel), out_name)
+        try:
+            target_rel = render_template(
+                p.template, values, ext, ascii_only=p.ascii_only, max_component_bytes=p.max_component_bytes
+            )
+        except TemplateError as exc:
+            plan.warnings.append(f"{f.rel}: {exc}")
+            return None
+        deduped = _dedupe(target_rel, taken)
+        if deduped != target_rel:
+            plan.warnings.append(f"{f.rel}: target name collision, using {deduped}")
+        taken.add(deduped.casefold())
+        action = Action(
+            ActionKind.CONVERT if job else ActionKind.COPY, deduped, source=f.path, source_rel=f.rel,
+            reason=reason, cause=cause, job=job, tags=info.tags, size=f.st.st_size, mtime_ns=f.st.st_mtime_ns,
+            **_track_details(info),
         )
+        if job:
+            action.est_size, action.est_uncertainty = estimate_output_size(info, job, f.st.st_size)
+        else:
+            action.est_size = f.st.st_size
+        return action
 
-        for (path, rel, st), info in zip(audio_files, infos):
-            details = _track_details(info)
-            if rel in tag_excluded:
-                reason = f"excluded by tag filter {tag_excluded[rel]}"
-                plan.actions.append(
-                    Action(ActionKind.SKIP, "", path, rel, reason, size=st.st_size, mtime_ns=st.st_mtime_ns, **details)
-                )
-                continue
-            if rel in singles:
-                # Not part of the plan's targets, so a copy from an earlier sync counts as an orphan.
-                reason = "single (only track of its album)" if info.tags.get("album") else "single (no album tag)"
-                plan.actions.append(
-                    Action(ActionKind.SKIP, "", path, rel, reason, size=st.st_size, mtime_ns=st.st_mtime_ns, **details)
-                )
-                continue
-            if info.error:
-                plan.warnings.append(f"{rel}: could not read tags ({info.error}), using file name")
-            job, reason = plan_conversion(info, p.conversion)
-            out_name = job.out_format if job else info.format
-            ext = OUTPUT_FORMATS[job.out_format].extension if job else path.suffix.lower()
-            values = build_values(info.tags, PurePosixPath(rel), out_name)
-            try:
-                target_rel = render_template(p.template, values, ext, **tpl_kwargs)
-            except TemplateError as exc:
-                plan.warnings.append(f"{rel}: {exc}")
-                continue
-            deduped = _dedupe(target_rel, taken)
-            if deduped != target_rel:
-                plan.warnings.append(f"{rel}: target name collision, using {deduped}")
-            taken.add(deduped.casefold())
-            parent = str(PurePosixPath(deduped).parent)
-            if parent != ".":
-                target_dirs[str(PurePosixPath(rel).parent)].add(parent)
-            kind = ActionKind.CONVERT if job else ActionKind.COPY
-            action = Action(kind, deduped, path, rel, reason, job, info.tags, st.st_size, st.st_mtime_ns, **details)
-            if job:
-                action.est_size, action.est_uncertainty = estimate_output_size(info, job, st.st_size)
-            else:
-                action.est_size = st.st_size
-            plan.actions.append(self._check_target(action, target_root))
-
-        # Folder artwork and other extra files follow their album to the target folder.
+    def _plan_extras(
+        self, extras: dict[str, list[SourceFile]], target_dirs: dict[str, set[str]], taken: set[str], target_root: Path
+    ) -> list[Action]:
+        """Folder artwork and other extra files follow their album to the target folder."""
+        actions = []
         for src_dir, files in extras.items():
             for tdir in sorted(target_dirs.get(src_dir, ())):
-                for path, rel, st in files:
-                    name = sanitize_component(path.name, ascii_only=p.ascii_only)
+                for f in files:
+                    name = sanitize_component(f.path.name, ascii_only=self.profile.ascii_only)
                     target_rel = str(PurePosixPath(tdir) / name)
                     if target_rel.casefold() in taken:
                         continue
                     taken.add(target_rel.casefold())
-                    action = Action(ActionKind.COPY, target_rel, path, rel, "extra file", None, {}, st.st_size, st.st_mtime_ns)
-                    action.est_size = st.st_size
-                    plan.actions.append(self._check_target(action, target_root))
+                    action = Action(
+                        ActionKind.COPY, target_rel, source=f.path, source_rel=f.rel, reason="extra file",
+                        size=f.st.st_size, mtime_ns=f.st.st_mtime_ns, est_size=f.st.st_size,
+                    )
+                    actions.append(self._check_target(action, target_root))
+        return actions
 
-        if p.delete_orphans:
-            if not audio_files and self.manifest.entries:
-                raise SyncError(
-                    "source contains no audio files - refusing to delete everything on the target. "
-                    "Is the source drive/share mounted?"
-                )
-            for key in sorted(self.manifest.entries):
-                if key.casefold() not in taken:
-                    action = Action(ActionKind.DELETE, key, reason="no longer in source/plan")
-                    action.existing_size = _file_size(target_root / key)
-                    plan.actions.append(action)
+    def _plan_deletions(self, source_has_audio: bool, taken: set[str], target_root: Path) -> list[Action]:
+        """Files dapsync wrote earlier that are no longer part of the plan."""
+        assert self.manifest is not None
+        if not source_has_audio and self.manifest.entries:
+            raise SyncError(
+                "source contains no audio files - refusing to delete everything on the target. "
+                "Is the source drive/share mounted?"
+            )
+        return [
+            Action(ActionKind.DELETE, key, reason="no longer in source/plan", existing_size=_file_size(target_root / key))
+            for key in sorted(self.manifest.entries)
+            if key.casefold() not in taken
+        ]
 
-        if any(a.kind is ActionKind.CONVERT for a in plan.actions):
-            if not plan.ffmpeg:
-                msg = "conversion required but ffmpeg was not found (install it or set its path)"
-                if not self.dry_run:
-                    raise SyncError(msg)
-                plan.warnings.append(msg)
-            else:
-                needed = {a.job.out_format for a in plan.actions if a.kind is ActionKind.CONVERT and a.job}
-                for name in sorted(needed):
-                    if pick_encoder(OUTPUT_FORMATS[name], plan.ffmpeg, 24 if name in ("wav", "aiff") else None) is None:
-                        msg = f"your ffmpeg build lacks an encoder for {OUTPUT_FORMATS[name].description}"
-                        if not self.dry_run:
-                            raise SyncError(msg)
-                        plan.warnings.append(msg)
+    def _check_encoders(self, plan: Plan) -> None:
+        """Conversions need ffmpeg with an encoder for each output format (only a warning in a dry run)."""
+        needed = {a.job.out_format for a in plan.actions if a.kind is ActionKind.CONVERT and a.job}
+        if not needed:
+            return
+        if not plan.ffmpeg:
+            problems = ["conversion required but ffmpeg was not found (install it or set its path)"]
+        else:
+            problems = [
+                f"your ffmpeg build lacks an encoder for {OUTPUT_FORMATS[name].description}"
+                for name in sorted(needed)
+                if pick_encoder(OUTPUT_FORMATS[name], plan.ffmpeg, 24 if name in ("wav", "aiff") else None) is None
+            ]
+        if problems and not self.dry_run:
+            raise SyncError(problems[0])
+        plan.warnings += problems
 
-        plan.space = estimate_space(plan, workers=WRITE_SLOTS, atomic_writes=p.atomic_writes)
-        if plan.space.status == "tight":
-            plan.warnings.append(f"the target may run out of space: {plan.space.summary()}")
-        for w in plan.warnings:
-            self._log(w, logging.WARNING)
-        self._log(f"Plan: {plan.summary()}")
-        self._log(plan.space.summary())
-        return plan
-
-    def _scan(self, root: Path):
-        audio: list[tuple[Path, str, os.stat_result]] = []
-        extras: dict[str, list[tuple[Path, str, os.stat_result]]] = defaultdict(list)
+    def _scan(self, root: Path) -> tuple[list[SourceFile], dict[str, list[SourceFile]]]:
+        """Audio files, and extra files by source folder ("." for the root)."""
+        audio: list[SourceFile] = []
+        extras: dict[str, list[SourceFile]] = defaultdict(list)
         exclude, extra_patterns = self.profile.exclude, self.profile.extras
         for dirpath, dirnames, filenames in os.walk(root, onerror=lambda e: self._log(str(e), logging.WARNING)):
             if self.cancel.is_set():
@@ -559,26 +634,24 @@ class SyncEngine:
                     self._log(f"cannot stat {path}: {exc}", logging.WARNING)
                     continue
                 if is_audio:
-                    audio.append((path, rel, st))
+                    audio.append(SourceFile(path, rel, st))
                 else:
-                    extras[rel_dir or "."].append((path, rel, st))
+                    extras[rel_dir or "."].append(SourceFile(path, rel, st))
         return audio, extras
 
-    def _read_infos(self, audio_files) -> list[TrackInfo]:
+    def _read_infos(self, audio_files: list[SourceFile]) -> list[TrackInfo]:
         cache = self.tag_cache
         total = len(audio_files)
         infos: list[TrackInfo | None] = [None] * total
 
         def read(i: int) -> None:
-            path, _, st = audio_files[i]
+            f = audio_files[i]
             if self.cancel.is_set():
                 infos[i] = TrackInfo(format="unknown", error="cancelled")
             elif cache is not None:
-                infos[i] = cache.get(path, st)
+                infos[i] = cache.get(f.path, f.st)
             else:
-                from .metadata import read_track_info
-
-                infos[i] = read_track_info(path)
+                infos[i] = read_track_info(f.path)
 
         with ThreadPoolExecutor(max_workers=min(8, max(2, self._workers()))) as pool:
             for done, _ in enumerate(as_completed([pool.submit(read, i) for i in range(total)]), 1):
@@ -587,36 +660,36 @@ class SyncEngine:
         if self.cancel.is_set():
             raise SyncError("cancelled")
         if cache is not None:
-            cache.prune(Path(self.profile.source).expanduser().resolve(), {str(a[0]) for a in audio_files})
+            cache.prune(Path(self.profile.source).expanduser().resolve(), {str(f.path) for f in audio_files})
             cache.save()
         return infos  # type: ignore[return-value]
 
     def _check_target(self, action: Action, target_root: Path) -> Action:
-        assert self.manifest is not None
         dst = target_root / action.target_rel
         action.existing_size = _file_size(dst)
+        action.target_state = self._target_state(action)
+        if action.target_state in (TargetState.FOREIGN, TargetState.UP_TO_DATE):
+            action.kind = ActionKind.SKIP
+        return action
+
+    def _target_state(self, action: Action) -> TargetState:
+        assert self.manifest is not None
         if self.force:
-            action.reason = f"forced; {action.reason}"
-            return action
+            return TargetState.FORCED
         if action.existing_size is None:
-            action.reason = f"new; {action.reason}"
-            return action
+            return TargetState.NEW
         entry = self.manifest.lookup(action.target_rel)
         if entry is None:
-            action.kind = ActionKind.SKIP
-            action.reason = "already on target"
-        elif (
+            return TargetState.FOREIGN
+        if (
             entry.get("source") != action.source_rel
             or entry.get("size") != action.size
             or entry.get("mtime_ns") != action.mtime_ns
         ):
-            action.reason = f"source changed; {action.reason}"
-        elif "settings" in entry and entry["settings"] != self._settings_signature(action):
-            action.reason = f"conversion settings changed; {action.reason}"
-        else:
-            action.kind = ActionKind.SKIP
-            action.reason = "up to date"
-        return action
+            return TargetState.SOURCE_CHANGED
+        if "settings" in entry and entry["settings"] != self._settings_signature(action):
+            return TargetState.SETTINGS_CHANGED
+        return TargetState.UP_TO_DATE
 
     # ------------------------------------------------------------------ execution
 
@@ -631,7 +704,7 @@ class SyncEngine:
         if self.dry_run:
             for a in plan.actions:
                 if a.kind is not ActionKind.SKIP:
-                    self._log(f"{a.kind.value:8} {a.target_rel}  [{a.reason}]", action=a)
+                    self._log(f"{a.kind.value:8} {a.target_rel}  [{a.explanation}]", action=a)
             result.copied = plan.count(ActionKind.COPY)
             result.converted = plan.count(ActionKind.CONVERT)
             result.deleted = len(deletes)
@@ -848,12 +921,15 @@ class SyncEngine:
 __all__ = [
     "Action",
     "ActionKind",
+    "Cause",
     "ConversionError",
+    "Decision",
     "Event",
     "Manifest",
     "Plan",
     "SyncEngine",
     "SyncError",
     "SyncResult",
+    "TargetState",
     "plan_conversion",
 ]

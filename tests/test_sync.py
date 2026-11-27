@@ -8,7 +8,7 @@ import pytest
 from conftest import FFMPEG
 from dapsync.cli import main
 from dapsync.config import Profile
-from dapsync.sync import ActionKind, Manifest, SyncEngine, SyncError
+from dapsync.sync import ActionKind, Manifest, SyncEngine, SyncError, TargetState
 
 
 def make_profile(src, dst, **kw):
@@ -92,6 +92,9 @@ def test_existing_unmanaged_files_are_left_alone(library, tmp_path):
     target.parent.mkdir(parents=True)
     target.write_bytes(b"user's own file")
     p = make_profile(library, dst, delete_orphans=True)
+    planned = {a.target_rel: a for a in SyncEngine(p).build_plan().actions}
+    foreign = planned["AC-DC/Live/03 Thunder - Struck.mp3"]
+    assert foreign.target_state is TargetState.FOREIGN and foreign.explanation == "already on target"
     SyncEngine(p).run()
     assert target.read_bytes() == b"user's own file"
 
@@ -420,3 +423,19 @@ def test_staging_folder_is_cleaned_up(library, tmp_path):
     assert result.failed == 0 and result.converted > 0
     assert list((user_cache_dir() / "staging").iterdir()) == []
     assert not list(dst.rglob("*.dapsync-tmp*"))
+
+
+def test_target_states_and_explanations(library, tmp_path):
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst)
+    first = SyncEngine(p).build_plan()
+    audio = [a for a in first.actions if a.cause is not None]
+    assert audio and all(a.target_state is TargetState.NEW for a in audio)
+    assert all(a.explanation == f"new; {a.reason}" for a in audio)
+
+    SyncEngine(p).run()
+    again = SyncEngine(p).build_plan()
+    states = {a.target_state for a in again.actions if a.cause is not None}
+    assert states == {TargetState.UP_TO_DATE}
+    assert all(a.kind is ActionKind.SKIP and a.explanation == "up to date" for a in again.actions if a.cause)
