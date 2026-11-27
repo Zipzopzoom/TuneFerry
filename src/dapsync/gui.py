@@ -53,6 +53,7 @@ try:
         QSpinBox,
         QSplitter,
         QStackedWidget,
+    QStyledItemDelegate,
         QToolButton,
         QTreeWidget,
         QTreeWidgetItem,
@@ -291,11 +292,14 @@ QLineEdit, QComboBox, QSpinBox {{ background: {t['FIELD']}; border: 1px solid {t
     selection-background-color: {t['AMBER_SOFT']}; selection-color: {t['INK']}; }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {t['FOCUS']}; }}
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{ color: {t['DISABLED']}; background: {t['FIELD_DISABLED']}; }}
+QComboBox {{ combobox-popup: 0; }}
 QComboBox::drop-down {{ border: none; width: 24px; }}
 QComboBox::down-arrow {{ image: url({down}); width: 12px; height: 12px; }}
 QComboBox QAbstractItemView {{ background: {t['FIELD']}; border: 1px solid {t['HAIR']}; selection-background-color: {t['AMBER_SOFT']};
-    selection-color: {t['INK']}; outline: none; }}
-QComboBox#Profile {{ background: transparent; border: 1px solid transparent; font-size: 13pt; font-weight: 600; padding: 0 26px 0 2px; }}
+    selection-color: {t['INK']}; outline: none; padding: 4px; }}
+QComboBox QAbstractItemView::item {{ min-height: 28px; padding: 0 10px; border-radius: 4px; }}
+QComboBox QAbstractItemView::item:selected {{ background: {t['AMBER_SOFT']}; color: {t['INK']}; }}
+QComboBox#Profile {{ background: transparent; border: 1px solid transparent; padding: 2px 26px 2px 2px; min-height: 34px; }}
 QComboBox#Profile:hover {{ border-color: {t['HAIR']}; }}
 QComboBox#Profile:focus {{ border-color: {t['FOCUS']}; }}
 QSpinBox {{ padding-right: 22px; }}
@@ -1094,6 +1098,17 @@ class MainWindow(QMainWindow):
         self.profile_combo.setMinimumWidth(220)
         self.profile_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.profile_combo.setPlaceholderText("New profile")
+        # A plain drop-down below the name, showing up to 15 profiles before it scrolls.
+        self.profile_combo.setMaxVisibleItems(15)
+        # Fonts set in code, not in the stylesheet, so the list below can use a different one.
+        name_font = QFont(_FONTS["ui"])
+        name_font.setPointSizeF(13)
+        name_font.setWeight(QFont.DemiBold)
+        self.profile_combo.setFont(name_font)
+        # The list is drawn in the combo's 13pt semibold font unless each item carries its own
+        # font (FontRole), which the styled delegate honours.
+        self.profile_combo.setItemDelegate(QStyledItemDelegate(self.profile_combo))
+        self.profile_combo.view().setMinimumWidth(260)
         self.profile_combo.setAccessibleName("Profile")
         self.profile_combo.activated.connect(lambda _: self._load_profile(self.profile_combo.currentText()))
         name.addWidget(self.profile_combo, 0, Qt.AlignLeft)
@@ -1849,6 +1864,11 @@ class MainWindow(QMainWindow):
     def _refresh_profiles(self, select: str | None = None) -> None:
         self.profile_combo.clear()
         self.profile_combo.addItems(self.store.names())
+        list_font = QFont(_FONTS["ui"])
+        list_font.setPointSizeF(10.5)
+        list_font.setWeight(QFont.Normal)  # explicit, or the combo's semibold shows through
+        for i in range(self.profile_combo.count()):
+            self.profile_combo.setItemData(i, list_font, Qt.FontRole)
         if select:
             self.profile_combo.setCurrentText(select)
         elif not self.store.names():
