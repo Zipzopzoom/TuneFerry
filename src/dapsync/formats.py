@@ -10,6 +10,8 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
+from .ffmpeg_download import installed_ffmpeg
+
 # File extension -> source format name. Ambiguous containers (.m4a, .ogg) are
 # refined after inspecting the file (see metadata.detect_format).
 EXTENSION_FORMATS: dict[str, str] = {
@@ -90,7 +92,7 @@ class FFmpegNotFound(RuntimeError):
 
 
 def find_ffmpeg(explicit: str | None = None) -> str | None:
-    """Locate the ffmpeg binary: explicit path, $DAPSYNC_FFMPEG, then $PATH."""
+    """Locate ffmpeg: explicit path, $DAPSYNC_FFMPEG, $PATH, then a copy DapSync downloaded."""
     for candidate in (explicit, os.environ.get("DAPSYNC_FFMPEG")):
         if candidate:
             resolved = shutil.which(candidate)
@@ -98,7 +100,7 @@ def find_ffmpeg(explicit: str | None = None) -> str | None:
                 return resolved
             if os.path.isfile(candidate):
                 return candidate
-    return shutil.which("ffmpeg")
+    return shutil.which("ffmpeg") or installed_ffmpeg()
 
 
 def subprocess_flags() -> dict:

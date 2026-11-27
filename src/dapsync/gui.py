@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import sys
@@ -12,7 +13,7 @@ from importlib.resources import files
 from pathlib import Path
 
 try:
-    from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QPointF, QSettings, QSize, Qt, QThread, QTimer, Signal
+    from PySide6.QtCore import QEvent, QEventLoop, QObject, QPoint, QRect, QRectF, QPointF, QSettings, QSize, Qt, QThread, QTimer, Signal
     from PySide6.QtGui import (
         QAction,
         QBrush,
@@ -47,6 +48,7 @@ try:
         QMenu,
         QMessageBox,
         QPlainTextEdit,
+        QProgressDialog,
         QPushButton,
         QScrollArea,
         QSizePolicy,
@@ -65,6 +67,7 @@ except ImportError as exc:  # pragma: no cover
 
 from . import __version__
 from .config import CONVERSION_MODES, MP3_MODES, Profile, ProfileStore, load_profile_file, save_profile_file
+from .ffmpeg_download import DownloadCancelled, download_ffmpeg, download_source, install_dir
 from .formats import OUTPUT_FORMATS, SOURCE_FORMATS, find_ffmpeg
 from .metadata import TAG_FILTER_FIELDS, TagCache, parse_tag_filter
 from .naming import FIELDS, SAMPLE_VALUES, TEMPLATE_PRESETS, TemplateError, render_template
@@ -983,6 +986,11 @@ def library_breakdown(plan: Plan, max_specs: int = 4) -> list[tuple[str, str, Ac
 # ---------------------------------------------------------------------- main window
 
 
+class _DownloadSignals(QObject):
+    progress = Signal(object, object)  # bytes done, bytes total
+    done = Signal(object, str)  # installed path or None, error message
+
+
 class MainWindow(QMainWindow):
     PAGES = ("Library && layout", "Conversion", "Options", "Plan && log")
     PLAN_PAGE = 3
@@ -1011,6 +1019,7 @@ class MainWindow(QMainWindow):
         self._result: tuple[str, str, str | None] | None = None  # (big, small, tone) after a run
         self._running_dry = True
         self._warnings: list[str] = []
+        self._ffmpeg_offer_declined = False
         self._errors = 0
         self._loading = False
         self.setWindowTitle(f"DapSync {__version__}")
@@ -1479,6 +1488,14 @@ class MainWindow(QMainWindow):
         self.ffmpeg_status.setContentsMargins(82, 0, 0, 0)
         self.ffmpeg_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(self.ffmpeg_status)
+        dl_row = QHBoxLayout()
+        dl_row.setContentsMargins(82, 0, 0, 0)
+        self.ffmpeg_download_btn = QPushButton("Download ffmpeg…")
+        self.ffmpeg_download_btn.setToolTip("Download a ready-made ffmpeg from its publisher")
+        self.ffmpeg_download_btn.clicked.connect(lambda: self._offer_ffmpeg_download())
+        dl_row.addWidget(self.ffmpeg_download_btn)
+        dl_row.addStretch(1)
+        layout.addLayout(dl_row)
         layout.addStretch(1)
         return w
 
@@ -1688,6 +1705,62 @@ class MainWindow(QMainWindow):
         found = find_ffmpeg(self.ffmpeg_edit.text().strip() or None)
         self.ffmpeg_status.setText(found or "Not found. Conversion is unavailable; copying still works.")
         self.ffmpeg_hint.setText("ffmpeg found" if found else "ffmpeg not found, copying only")
+        self.ffmpeg_download_btn.setVisible(not found and download_source() is not None)
+
+    def _offer_ffmpeg_download(self, reason: str = "") -> bool:
+        """Ask before downloading ffmpeg from its publisher; True if it was installed."""
+        source = download_source()
+        if source is None:
+            return False
+        text = (f"{reason}\n\n" if reason else "") + "DapSync can download:\n\n" + source.describe()
+        text += f"\n\nIt will be stored in {install_dir()}."
+        answer = QMessageBox.question(self, "Download ffmpeg", text, QMessageBox.Yes | QMessageBox.No)
+        return answer == QMessageBox.Yes and self._download_ffmpeg()
+
+    def _download_ffmpeg(self) -> bool:
+        source = download_source()
+        dialog = QProgressDialog(f"Downloading ffmpeg {source.version}…", "Cancel", 0, 0, self)
+        dialog.setWindowTitle("Download ffmpeg")
+        dialog.setWindowModality(Qt.WindowModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        cancel = threading.Event()
+        dialog.canceled.connect(cancel.set)
+        signals = _DownloadSignals()
+        loop = QEventLoop()
+        outcome: dict = {}
+
+        def on_progress(done: int, total: int) -> None:
+            if total:
+                dialog.setMaximum(100)
+                dialog.setValue(int(done * 100 / total))
+            dialog.setLabelText(f"Downloading ffmpeg {source.version}… {done / 1e6:.0f} of {total / 1e6:.0f} MB")
+
+        def on_done(path, error: str) -> None:
+            outcome.update(path=path, error=error)
+            loop.quit()
+
+        signals.progress.connect(on_progress)
+        signals.done.connect(on_done)
+
+        def work() -> None:
+            try:
+                signals.done.emit(str(download_ffmpeg(signals.progress.emit, cancel)), "")
+            except DownloadCancelled:
+                signals.done.emit(None, "")
+            except Exception as exc:  # report every failure in the GUI
+                signals.done.emit(None, str(exc))
+
+        threading.Thread(target=work, daemon=True).start()
+        dialog.show()
+        loop.exec()
+        dialog.close()
+        if outcome.get("error"):
+            QMessageBox.critical(self, "Download failed", outcome["error"])
+            return False
+        self._update_ffmpeg_status()
+        return bool(outcome.get("path"))
 
     def _update_conversion_state(self) -> None:
         mode = self.mode_combo.currentData()
@@ -2101,7 +2174,10 @@ class MainWindow(QMainWindow):
             "documentation were written by an AI coding assistant (Claude, using Claude Code). "
             "The person who publishes it decided what it should do and tested the results, "
             "but did not write the code and does not claim authorship of it.</p>"
-            "<p>License: MIT</p>",
+            "<p>License: CC0 1.0 (public domain dedication). The downloadable apps include "
+            "third-party software under its own licenses (Qt/PySide6: LGPL-3.0, mutagen: "
+            "GPL-2.0-or-later, Python: PSF License); see the licenses folder of the app. "
+            "ffmpeg is not included; DapSync can download it from its publisher on request.</p>",
         )
 
     # ------------------------------------------------------------------ running
@@ -2112,6 +2188,15 @@ class MainWindow(QMainWindow):
         if errors:
             QMessageBox.warning(self, "Cannot start", "\n".join(errors))
             return
+        if (
+            profile.conversion.mode != "copy"
+            and not self._ffmpeg_offer_declined
+            and download_source() is not None
+            and not find_ffmpeg(profile.ffmpeg or None)
+        ):
+            reason = "ffmpeg was not found. Without it DapSync can copy files but not convert them."
+            if not self._offer_ffmpeg_download(reason):
+                self._ffmpeg_offer_declined = True  # ask once per session
         self.plan_tree.clear()
         self._clear_log()
         self._last_plan = None
@@ -2348,6 +2433,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING)
     app = QApplication.instance() or QApplication([sys.argv[0]])
     app.setApplicationName("DapSync")
+    # Lets Wayland desktops match the window to its .desktop file (and icon).
+    app.setDesktopFileName(os.environ.get("FLATPAK_ID") or "dapsync")
     window = MainWindow(ProfileStore(), argv[0] if argv else None)
     window.show()
     return app.exec()

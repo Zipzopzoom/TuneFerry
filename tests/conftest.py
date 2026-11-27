@@ -13,6 +13,7 @@ def isolated_dirs(tmp_path, monkeypatch):
     """Keep profiles and the tag cache out of the real user directories."""
     monkeypatch.setenv("DAPSYNC_CONFIG_DIR", str(tmp_path / "_config"))
     monkeypatch.setenv("DAPSYNC_CACHE_DIR", str(tmp_path / "_cache"))
+    monkeypatch.setenv("DAPSYNC_DATA_DIR", str(tmp_path / "_data"))
 
 
 def make_audio(path: Path, *, codec_args: list[str], rate: int = 44100, sample_fmt: str | None = None, **tags):

@@ -273,6 +273,32 @@ def cmd_formats(args: argparse.Namespace, store: ProfileStore) -> int:
     return EXIT_OK
 
 
+def cmd_get_ffmpeg(args: argparse.Namespace, store: ProfileStore) -> int:
+    from .ffmpeg_download import DownloadError, download_ffmpeg, download_source, install_dir
+
+    existing = find_ffmpeg()
+    if existing and not args.force:
+        print(f"ffmpeg is already available: {existing}")
+        return EXIT_OK
+    source = download_source()
+    if source is None:
+        print("No ffmpeg download is available for this system. Install ffmpeg with your package manager,\n"
+              "e.g. 'sudo dnf install ffmpeg' or 'sudo apt install ffmpeg'.", file=sys.stderr)
+        return EXIT_USAGE
+    print("DapSync can download:\n" + source.describe())
+    print(f"It will be stored in {install_dir()}")
+    if not args.yes and input("Download now? [y/N] ").strip().lower() not in ("y", "yes"):
+        print("Cancelled.")
+        return EXIT_OK
+    try:
+        path = download_ffmpeg()
+    except DownloadError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_FAILURES
+    print(f"Installed {path}")
+    return EXIT_OK
+
+
 def cmd_gui(args: argparse.Namespace, store: ProfileStore) -> int:
     try:
         from .gui import main as gui_main
@@ -332,6 +358,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("formats", help="show supported formats and ffmpeg encoders")
     p.add_argument("--ffmpeg", help="path to the ffmpeg executable")
     p.set_defaults(func=cmd_formats)
+
+    p = sub.add_parser("get-ffmpeg", help="download ffmpeg from its publisher (Windows and macOS)")
+    p.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+    p.add_argument("--force", action="store_true", help="download even if ffmpeg is already available")
+    p.set_defaults(func=cmd_get_ffmpeg)
 
     p = sub.add_parser("gui", help="start the graphical interface")
     p.add_argument("profile", nargs="?", help="profile to open")
