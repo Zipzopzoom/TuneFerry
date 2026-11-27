@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dapsync"
 version = "0.1.0"
-description = "Synchronize and convert a music library to a digital audio player (DAP)"
+description = "Synchronize and convert a music library to a digital audio player (DAP). Hobby project: all code was written by AI (Claude), not by the publisher."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

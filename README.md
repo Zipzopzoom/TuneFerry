@@ -7,6 +7,39 @@ the same saved profiles, so you can set something up in the GUI and then automat
 
 Runs on Linux, macOS and Windows (pure Python + ffmpeg).
 
+## About this project: written by AI
+
+DapSync is a hobby project. I use it to find out what is possible when an application is
+developed entirely by AI. **I did not write this code.** All of it was written by an AI coding
+assistant (Claude, using Claude Code): the code, the tests, the GUI design, the screenshots and
+this README. My part was deciding what the application should do, describing features and
+problems in plain language, trying the results, and choosing what to keep.
+
+Please judge the code with that in mind. I don't claim authorship of it, and it hasn't had the
+line-by-line review that hand-written, professionally maintained software would get.
+
+## Screenshots
+
+The plan of a preview: what will be converted, copied or deleted and why. The bar at the bottom
+shows how much of the player's storage the sync will use.
+
+![Plan of a preview, with the storage meter](screenshots/plan-light.png)
+
+| Library & layout | Conversion |
+|---|---|
+| ![Library folders, naming template and exclusion rules](screenshots/library-light.png) | ![Player formats, conversion settings and what happens to each kind of file](screenshots/conversion-light.png) |
+
+<details>
+<summary>Dark theme (Options › Appearance, or follows the desktop)</summary>
+
+![Plan in the dark theme](screenshots/plan-dark.png)
+
+| Library & layout | Conversion | Options |
+|---|---|---|
+| ![Library page, dark](screenshots/library-dark.png) | ![Conversion page, dark](screenshots/conversion-dark.png) | ![Options page, dark](screenshots/options-dark.png) |
+
+</details>
+
 ## Installation
 
 ```bash
@@ -218,3 +251,10 @@ Layout (`src/dapsync/`):
 | `config.py`    | profile model and storage |
 | `formats.py`   | format table, ffmpeg discovery |
 | `paths.py`     | per-OS config/cache directories |
+
+The README screenshots are generated from the real GUI with a small demo library (needs ffmpeg;
+your own profiles and settings are not touched):
+
+```bash
+cd screenshots && QT_QPA_PLATFORM=offscreen ../.venv/bin/python make_screenshots.py
+```

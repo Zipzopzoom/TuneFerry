@@ -1148,6 +1148,7 @@ class MainWindow(QMainWindow):
             ("Import profile…", self._import_profile, None),
             ("Export profile…", self._export_profile, None),
             (None, None, None),
+            ("About DapSync", self._about, None),
             ("Quit", self.close, "Ctrl+Q"),
         ):
             if text is None:
@@ -2078,6 +2079,21 @@ class MainWindow(QMainWindow):
         else:
             header = self.log_toggle.sizeHint().height()
             self.plan_splitter.setSizes([total - header, header])
+
+    def _about(self) -> None:
+        QMessageBox.about(
+            self,
+            "About DapSync",
+            f"<h3>DapSync {__version__}</h3>"
+            "<p>Synchronize and convert a music library to a digital audio player (DAP), "
+            "SD card or any folder.</p>"
+            "<p><b>Written by AI.</b> DapSync is a hobby project to find out what is possible "
+            "when an application is developed entirely by AI. All of its code, tests, design and "
+            "documentation were written by an AI coding assistant (Claude, using Claude Code). "
+            "The person who publishes it decided what it should do and tested the results, "
+            "but did not write the code and does not claim authorship of it.</p>"
+            "<p>License: MIT</p>",
+        )
 
     # ------------------------------------------------------------------ running
 
