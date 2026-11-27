@@ -1,72 +1,53 @@
-"""Qt (PySide6) graphical interface."""
+"""The main window: profile, settings pages, plan and log, and the transport bar."""
 
 from __future__ import annotations
 
 import logging
 import os
-import re
 import shutil
 import sys
 import threading
 from datetime import datetime
-from importlib.resources import files
 from pathlib import Path
 
-try:
-    from PySide6.QtCore import QEvent, QEventLoop, QObject, QPoint, QRect, QRectF, QPointF, QSettings, QSize, Qt, QThread, QTimer, Signal
-    from PySide6.QtGui import (
-        QAction,
-        QBrush,
-        QColor,
-        QFont,
-        QFontDatabase,
-        QIcon,
-        QKeySequence,
-        QPainter,
-        QPainterPath,
-        QPalette,
-        QPen,
-        QPixmap,
-        QPolygonF,
-    )
-    from PySide6.QtWidgets import (
-        QAbstractItemView,
-        QApplication,
-        QButtonGroup,
-        QCheckBox,
-        QComboBox,
-        QFileDialog,
-        QFrame,
-        QGridLayout,
-        QHBoxLayout,
-        QHeaderView,
-        QInputDialog,
-        QLabel,
-        QLayout,
-        QLineEdit,
-        QMainWindow,
-        QMenu,
-        QMessageBox,
-        QPlainTextEdit,
-        QProgressDialog,
-        QPushButton,
-        QScrollArea,
-        QSizePolicy,
-        QSpinBox,
-        QSplitter,
-        QStackedWidget,
-        QStyledItemDelegate,
-        QToolButton,
-        QTreeWidget,
-        QTreeWidgetItem,
-        QVBoxLayout,
-        QWidget,
-    )
-except ImportError as exc:  # pragma: no cover
-    raise ImportError("PySide6 is required for the GUI: pip install 'dapsync[gui]'") from exc
+from PySide6.QtCore import QEventLoop, QSettings, QSize, Qt, QThread, QTimer
+from PySide6.QtGui import QAction, QColor, QFont, QKeySequence
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressDialog,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSpinBox,
+    QSplitter,
+    QStackedWidget,
+    QStyledItemDelegate,
+    QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
-from . import __version__
-from .config import (
+from .. import __version__
+from ..breakdown import library_breakdown
+from ..config import (
     CONVERSION_MODES,
     MP3_MODES,
     Profile,
@@ -75,136 +56,30 @@ from .config import (
     save_profile_file,
     split_csv,
 )
-from .ffmpeg_download import DownloadCancelled, download_ffmpeg, download_source, install_dir
-from .formats import OUTPUT_FORMATS, SOURCE_FORMATS, find_ffmpeg, is_lossless
-from .metadata import TAG_FILTER_FIELDS, TagCache, parse_tag_filter
-from .naming import FIELDS, SAMPLE_VALUES, TEMPLATE_PRESETS, TemplateError, render_template
-from .space import SpaceEstimate, format_size
-from .sync import ActionKind, Cause, Event, InsufficientSpace, Plan, SyncEngine, SyncError, SyncResult, TargetState
+from ..ffmpeg_download import DownloadCancelled, download_ffmpeg, download_source, install_dir
+from ..formats import OUTPUT_FORMATS, SOURCE_FORMATS, find_ffmpeg
+from ..naming import FIELDS, SAMPLE_VALUES, TEMPLATE_PRESETS, TemplateError, render_template
+from ..space import SpaceEstimate, format_size
+from ..sync import ActionKind, Event, Plan, SyncResult
+from .theme import FONTS, KIND_COLORS, T, THEME_MODES, apply_theme, dot_icon, mono_font
+from .widgets import (
+    DeviceGlyph,
+    ElidedLabel,
+    FlowLayout,
+    RouteArrow,
+    RuleChips,
+    Segmented,
+    StorageMeter,
+    clear_layout,
+    label,
+    repolish,
+)
+from .workers import SyncWorker, _DownloadSignals
 
-SAMPLE_RATES = [None, 44100, 48000, 88200, 96000, 176400, 192000]
-BIT_DEPTHS = [None, 16, 24]
+SAMPLE_RATES = [44100, 48000, 88200, 96000, 176400, 192000]  # choices for the highest sample rate
 CUSTOM_PRESET = "(custom)"
 
-# ---------------------------------------------------------------------- design tokens
-# See frontend-design-refresh.md. Amber is reserved for the storage meter, the Sync button,
-# the active navigation marker and checked checkboxes. Light = brushed aluminium,
-# dark = graphite; amber stays the same in both.
-THEMES: dict[str, dict[str, str]] = {
-    "light": {
-        "ALU": "#D9DCE0",  # window chrome (brushed aluminium)
-        "PANEL": "#F7F8F9",  # content panel, buttons
-        "FIELD": "#FFFFFF",  # inputs, lists, log
-        "RAISED": "#FFFFFF",  # checked chips and segments, path chips
-        "INK": "#1C2026",
-        "MUTED": "#69707A",
-        "HAIR": "#C3C8CE",
-        "CHIP_ON": "#9097A0",  # border of a checked chip
-        "HOVER": "#E3E5E8",  # hover on the chrome
-        "PRESSED": "#ECEEF0",
-        "SEG_BG": "#E6E8EB",
-        "SEG_TEXT": "#3A4048",
-        "SEG_HOVER": "#EFF1F3",
-        "RULE_CHIP": "#ECEEF0",
-        "ALT_ROW": "#FAFBFB",
-        "BTN_DISABLED": "#EEF0F2",
-        "FIELD_DISABLED": "#F0F1F3",
-        "DISABLED": "#A3A9B0",
-        "PLACEHOLDER": "#8E959E",
-        "AMBER": "#E8A027",
-        "AMBER_HOVER": "#EDAA3A",
-        "AMBER_EDGE": "#C9851A",
-        "ON_AMBER": "#1C2026",  # text on amber, dark in both themes
-        "AMBER_SOFT": "#FBEBCB",  # selection
-        "AMBER_OFF": "#EBD3A6",  # disabled amber
-        "AMBER_OFF_EDGE": "#DCC08C",
-        "AMBER_OFF_TEXT": "#8A7A5C",
-        "FOCUS": "#B06F00",
-        "METER_USED": "#7D848D",
-        "METER_TRACK": "#EEF0F2",
-        "HATCH": "#B9BEC4",
-        "TICK": "#8E959E",
-        "TIGHT": "#D35400",
-        "RED": "#C0392B",
-        "CONVERT": "#4F56C4",
-        "COPY": "#23877A",
-        "SKIP": "#8E959E",
-        "CHEVRON": "chevron",
-    },
-    "dark": {
-        "ALU": "#23262B",  # graphite
-        "PANEL": "#2C3036",
-        "FIELD": "#212429",
-        "RAISED": "#3A3F46",
-        "INK": "#E4E6E9",
-        "MUTED": "#9AA1AA",
-        "HAIR": "#454A52",
-        "CHIP_ON": "#8A919A",
-        "HOVER": "#2F3338",
-        "PRESSED": "#3A3F46",
-        "SEG_BG": "#24272C",
-        "SEG_TEXT": "#C9CDD2",
-        "SEG_HOVER": "#30343A",
-        "RULE_CHIP": "#3A3F46",
-        "ALT_ROW": "#262A2F",
-        "BTN_DISABLED": "#2A2D32",
-        "FIELD_DISABLED": "#282B30",
-        "DISABLED": "#6B727B",
-        "PLACEHOLDER": "#7A818A",
-        "AMBER": "#E8A027",
-        "AMBER_HOVER": "#F0B04A",
-        "AMBER_EDGE": "#B9801F",
-        "ON_AMBER": "#1C2026",
-        "AMBER_SOFT": "#5A4520",
-        "AMBER_OFF": "#5E4B2A",
-        "AMBER_OFF_EDGE": "#6E5832",
-        "AMBER_OFF_TEXT": "#A8987A",
-        "FOCUS": "#F0B44C",
-        "METER_USED": "#6E757E",
-        "METER_TRACK": "#3A3F46",
-        "HATCH": "#555B63",
-        "TICK": "#7A818A",
-        "TIGHT": "#F39A4C",
-        "RED": "#F07A6A",
-        "CONVERT": "#9AA0F5",
-        "COPY": "#45C2B1",
-        "SKIP": "#9AA1A9",
-        "CHEVRON": "chevron-dark",
-    },
-}
-THEME_MODES = {"system": "Match system", "light": "Light", "dark": "Dark"}
-CURRENT_THEME = "light"
-T: dict[str, str] = dict(THEMES["light"])
-KIND_COLORS: dict[ActionKind, str] = {}
-
-
-def _set_tokens(name: str) -> None:
-    global CURRENT_THEME, KIND_COLORS
-    CURRENT_THEME = name
-    T.clear()
-    T.update(THEMES[name])
-    KIND_COLORS = {
-        ActionKind.CONVERT: T["CONVERT"],
-        ActionKind.COPY: T["COPY"],
-        ActionKind.DELETE: T["RED"],
-        ActionKind.SKIP: T["SKIP"],
-    }
-
-
-_set_tokens("light")
 NAV_WIDTH = 190
-
-_FONTS = {"ui": "", "mono": ""}
-
-
-def _resource(name: str) -> str:
-    return str(files("dapsync") / "resources" / name).replace("\\", "/")
-
-
-def _mono_font(point_size: float = 9.5) -> QFont:
-    f = QFont(_FONTS["mono"] or QFontDatabase.systemFont(QFontDatabase.FixedFont).family())
-    f.setPointSizeF(point_size)
-    return f
 
 
 def _short_path(path: str) -> str:
@@ -214,771 +89,8 @@ def _short_path(path: str) -> str:
     return "~" + path[len(home) :] if path == home or path.startswith(home + "/") else path
 
 
-def _stylesheet() -> str:
-    t = T
-    check = _resource("check.svg")
-    down = _resource(f"{t['CHEVRON']}-down.svg")
-    up = _resource(f"{t['CHEVRON']}-up.svg")
-    return f"""
-QWidget#Window {{ background: {t['ALU']}; }}
-QFrame#Content {{ background: {t['PANEL']}; border: 1px solid {t['HAIR']}; border-radius: 10px; }}
-QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; border: none; }}
-QStackedWidget {{ background: transparent; }}
-
-QLabel[role="muted"] {{ color: {t['MUTED']}; }}
-QLabel[role="hint"] {{ color: {t['MUTED']}; font-size: 9pt; }}
-QLabel[role="h1"] {{ font-size: 15pt; font-weight: 600; }}
-QLabel[role="h2"] {{ font-size: 10.5pt; font-weight: 600; }}
-QLabel[role="big"] {{ font-size: 17pt; font-weight: 600; }}
-QLabel[role="error"] {{ color: {t['RED']}; }}
-QLabel[tone="error"] {{ color: {t['RED']}; }}
-QLabel[tone="warn"] {{ color: {t['TIGHT']}; }}
-QLabel[kind="convert"] {{ color: {t['CONVERT']}; font-weight: 600; }}
-QLabel[kind="copy"] {{ color: {t['COPY']}; font-weight: 600; }}
-QLabel[kind="delete"] {{ color: {t['RED']}; font-weight: 600; }}
-QLabel[kind="skip"] {{ color: {t['SKIP']}; font-weight: 600; }}
-QLabel[strong="true"] {{ font-weight: 600; }}
-QLabel:disabled {{ color: {t['DISABLED']}; }}
-QLabel[swatch] {{ border: 1px solid {t['HAIR']}; border-radius: 2px; }}
-QLabel[swatch="used"] {{ background: {t['METER_USED']}; }}
-QLabel[swatch="sync"] {{ background: {t['AMBER']}; }}
-QLabel[swatch="free"] {{ background: {t['METER_TRACK']}; }}
-
-QPushButton {{ background: {t['PANEL']}; border: 1px solid {t['HAIR']}; border-radius: 6px; padding: 6px 14px; }}
-QPushButton:hover {{ background: {t['RAISED']}; }}
-QPushButton:pressed {{ background: {t['PRESSED']}; }}
-QPushButton:focus {{ border-color: {t['FOCUS']}; }}
-QPushButton:disabled {{ color: {t['DISABLED']}; background: {t['BTN_DISABLED']}; }}
-QPushButton[primary="true"] {{ background: {t['AMBER']}; border: 1px solid {t['AMBER_EDGE']}; color: {t['ON_AMBER']};
-    font-weight: 600; padding: 8px 26px; }}
-QPushButton[primary="true"]:hover {{ background: {t['AMBER_HOVER']}; }}
-QPushButton[primary="true"]:focus {{ border: 2px solid {t['FOCUS']}; padding: 7px 25px; }}
-QPushButton[primary="true"]:disabled {{ background: {t['AMBER_OFF']}; border-color: {t['AMBER_OFF_EDGE']}; color: {t['AMBER_OFF_TEXT']}; }}
-QPushButton[running="true"] {{ font-weight: 600; padding: 8px 26px; }}
-
-QPushButton[nav="true"] {{ background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 0; min-height: 38px; }}
-QPushButton[nav="true"]:hover {{ background: {t['HOVER']}; }}
-QPushButton[nav="true"]:checked {{ background: {t['PANEL']}; border: 1px solid {t['HAIR']}; border-left: 3px solid {t['AMBER']}; }}
-QPushButton[nav="true"]:focus {{ border-color: {t['FOCUS']}; }}
-QPushButton[nav="true"]:checked:focus {{ border: 1px solid {t['FOCUS']}; border-left: 3px solid {t['AMBER']}; }}
-
-QPushButton[link="true"] {{ background: transparent; border: none; color: {t['MUTED']}; text-align: left; padding: 2px 0; font-size: 9pt; }}
-QPushButton[link="true"]:hover {{ color: {t['INK']}; text-decoration: underline; }}
-QPushButton[link="true"]:focus {{ color: {t['INK']}; text-decoration: underline; }}
-
-QPushButton[chip="true"] {{ background: transparent; border: 1px solid {t['HAIR']}; border-radius: 13px; padding: 4px 12px; color: {t['MUTED']}; }}
-QPushButton[chip="true"]:hover {{ background: {t['RAISED']}; }}
-QPushButton[chip="true"]:checked {{ background: {t['RAISED']}; border: 1px solid {t['CHIP_ON']}; color: {t['INK']}; font-weight: 600; }}
-QPushButton[chip="true"]:focus {{ border-color: {t['FOCUS']}; }}
-QPushButton[chip="true"]:disabled {{ color: {t['DISABLED']}; border-color: {t['HAIR']}; background: transparent; }}
-QPushButton[kindchip="true"] {{ background: transparent; border: 1px dashed {t['HAIR']}; border-radius: 13px; padding: 4px 12px; color: {t['MUTED']}; }}
-QPushButton[kindchip="true"]:checked {{ background: {t['RAISED']}; border: 1px solid {t['CHIP_ON']}; color: {t['INK']}; font-weight: 600; }}
-QPushButton[kindchip="true"]:focus {{ border-color: {t['FOCUS']}; }}
-
-QFrame#Segmented {{ background: {t['SEG_BG']}; border-radius: 7px; }}
-QFrame#Segmented QPushButton {{ background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 4px 12px; color: {t['SEG_TEXT']}; }}
-QFrame#Segmented QPushButton:hover {{ background: {t['SEG_HOVER']}; }}
-QFrame#Segmented QPushButton:checked {{ background: {t['RAISED']}; border: 1px solid {t['HAIR']}; color: {t['INK']}; font-weight: 600; }}
-QFrame#Segmented QPushButton:focus {{ border: 1px solid {t['FOCUS']}; }}
-QFrame#Segmented QPushButton:disabled {{ color: {t['DISABLED']}; }}
-QFrame#Segmented QPushButton:checked:disabled {{ background: {t['BTN_DISABLED']}; }}
-
-QFrame#RuleChip {{ background: {t['RULE_CHIP']}; border-radius: 12px; }}
-QFrame#PathChip {{ background: {t['RAISED']}; border: 1px solid {t['HAIR']}; border-radius: 4px; }}
-QToolButton#ChipRemove {{ border: none; background: transparent; color: {t['MUTED']}; padding: 0 2px; }}
-QToolButton#ChipRemove:hover, QToolButton#ChipRemove:focus {{ color: {t['RED']}; }}
-
-QToolButton#More {{ border: 1px solid transparent; border-radius: 6px; padding: 4px 10px; color: {t['MUTED']}; font-weight: 600; }}
-QToolButton#More:hover {{ background: {t['HOVER']}; }}
-QToolButton#More:focus {{ border-color: {t['FOCUS']}; }}
-QToolButton#More::menu-indicator {{ image: none; width: 0; }}
-QToolButton#LogToggle {{ border: 1px solid transparent; border-radius: 5px; background: transparent; font-weight: 600; padding: 2px 4px; }}
-QToolButton#LogToggle:focus {{ border-color: {t['FOCUS']}; }}
-
-QLineEdit, QComboBox, QSpinBox {{ background: {t['FIELD']}; border: 1px solid {t['HAIR']}; border-radius: 6px; padding: 5px 9px;
-    selection-background-color: {t['AMBER_SOFT']}; selection-color: {t['INK']}; }}
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {t['FOCUS']}; }}
-QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{ color: {t['DISABLED']}; background: {t['FIELD_DISABLED']}; }}
-QComboBox {{ combobox-popup: 0; }}
-QComboBox::drop-down {{ border: none; width: 24px; }}
-QComboBox::down-arrow {{ image: url({down}); width: 12px; height: 12px; }}
-QComboBox QAbstractItemView {{ background: {t['FIELD']}; border: 1px solid {t['HAIR']}; selection-background-color: {t['AMBER_SOFT']};
-    selection-color: {t['INK']}; outline: none; padding: 4px; }}
-QComboBox QAbstractItemView::item {{ min-height: 28px; padding: 0 10px; border-radius: 4px; }}
-QComboBox QAbstractItemView::item:selected {{ background: {t['AMBER_SOFT']}; color: {t['INK']}; }}
-QComboBox#Profile {{ background: transparent; border: 1px solid transparent; padding: 2px 26px 2px 2px; min-height: 34px; }}
-QComboBox#Profile:hover {{ border-color: {t['HAIR']}; }}
-QComboBox#Profile:focus {{ border-color: {t['FOCUS']}; }}
-QSpinBox {{ padding-right: 22px; }}
-QSpinBox::up-button, QSpinBox::down-button {{ border: none; background: transparent; width: 20px; }}
-QSpinBox::up-arrow {{ image: url({up}); width: 10px; height: 10px; }}
-QSpinBox::down-arrow {{ image: url({down}); width: 10px; height: 10px; }}
-
-QCheckBox {{ spacing: 9px; }}
-QCheckBox:disabled {{ color: {t['DISABLED']}; }}
-QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {t['CHIP_ON']}; border-radius: 4px; background: {t['FIELD']}; }}
-QCheckBox::indicator:focus {{ border: 1px solid {t['FOCUS']}; }}
-QCheckBox::indicator:checked {{ background: {t['AMBER']}; border: 1px solid {t['AMBER_EDGE']}; image: url({check}); }}
-QCheckBox::indicator:disabled {{ background: {t['BTN_DISABLED']}; border-color: {t['HAIR']}; }}
-QCheckBox::indicator:checked:disabled {{ background: {t['AMBER_OFF']}; border-color: {t['AMBER_OFF_EDGE']}; }}
-
-QTreeWidget {{ background: {t['FIELD']}; border: 1px solid {t['HAIR']}; border-radius: 8px; alternate-background-color: {t['ALT_ROW']}; outline: none; }}
-QTreeWidget:focus {{ border-color: {t['FOCUS']}; }}
-QTreeWidget::item {{ padding: 5px 2px; border: none; }}
-QTreeWidget::item:selected {{ background: {t['AMBER_SOFT']}; color: {t['INK']}; }}
-QHeaderView::section {{ background: {t['FIELD']}; border: none; border-bottom: 1px solid {t['HAIR']}; padding: 7px 6px; color: {t['MUTED']}; font-weight: 600; }}
-QPlainTextEdit {{ background: {t['FIELD']}; border: 1px solid {t['HAIR']}; border-radius: 8px; padding: 4px; }}
-QPlainTextEdit:focus {{ border-color: {t['FOCUS']}; }}
-QSplitter::handle {{ background: transparent; }}
-QSplitter::handle:vertical {{ height: 8px; }}
-
-QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-QScrollBar::handle {{ background: {t['HAIR']}; border-radius: 3px; }}
-QScrollBar::handle:vertical {{ min-height: 30px; }}
-QScrollBar::handle:horizontal {{ min-width: 30px; }}
-QScrollBar::handle:hover {{ background: {t['CHIP_ON']}; }}
-QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; background: none; }}
-QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
-
-QMenu {{ background: {t['FIELD']}; border: 1px solid {t['HAIR']}; padding: 4px; }}
-QMenu::item {{ padding: 6px 26px 6px 14px; border-radius: 4px; }}
-QMenu::item:selected {{ background: {t['AMBER_SOFT']}; color: {t['INK']}; }}
-QMenu::separator {{ height: 1px; background: {t['HAIR']}; margin: 4px 8px; }}
-QToolTip {{ background: {t['FIELD']}; color: {t['INK']}; border: 1px solid {t['HAIR']}; padding: 4px; }}
-"""
-
-
-_SYSTEM_PALETTE_DARK: bool | None = None
-
-
-def _remember_system_palette(app: QApplication) -> None:
-    """Note whether the desktop's palette is dark, before DapSync replaces it."""
-    global _SYSTEM_PALETTE_DARK
-    if _SYSTEM_PALETTE_DARK is None:
-        _SYSTEM_PALETTE_DARK = app.palette().color(QPalette.Window).lightness() < 128
-
-
-def system_prefers_dark(app: QApplication) -> bool:
-    """The desktop's colour scheme (Qt 6.5+), else a guess from the palette Qt started with."""
-    try:
-        scheme = app.styleHints().colorScheme()
-        if scheme == Qt.ColorScheme.Dark:
-            return True
-        if scheme == Qt.ColorScheme.Light:
-            return False
-    except AttributeError:  # pragma: no cover - Qt < 6.5
-        pass
-    _remember_system_palette(app)
-    return bool(_SYSTEM_PALETTE_DARK)
-
-
-def apply_theme(app: QApplication, mode: str = "system") -> str:
-    """Fusion + an explicit palette + the DapSync stylesheet, the same on every platform.
-
-    ``mode`` is "system", "light" or "dark"; returns the theme actually applied.
-    """
-    _remember_system_palette(app)
-    name = mode if mode in THEMES else ("dark" if system_prefers_dark(app) else "light")
-    _set_tokens(name)
-    app.setStyle("Fusion")
-    if not _FONTS["ui"]:
-        families = set(QFontDatabase.families())
-        _FONTS["ui"] = "Adwaita Sans" if "Adwaita Sans" in families else QFontDatabase.systemFont(QFontDatabase.GeneralFont).family()
-        _FONTS["mono"] = "Adwaita Mono" if "Adwaita Mono" in families else QFontDatabase.systemFont(QFontDatabase.FixedFont).family()
-        font = QFont(_FONTS["ui"])
-        font.setPointSizeF(10)
-        app.setFont(font)
-
-    t = T
-    pal = QPalette()
-    for role, color in (
-        (QPalette.Window, t["ALU"]),
-        (QPalette.WindowText, t["INK"]),
-        (QPalette.Base, t["FIELD"]),
-        (QPalette.AlternateBase, t["ALT_ROW"]),
-        (QPalette.Text, t["INK"]),
-        (QPalette.Button, t["PANEL"]),
-        (QPalette.ButtonText, t["INK"]),
-        (QPalette.Highlight, t["AMBER_SOFT"]),
-        (QPalette.HighlightedText, t["INK"]),
-        (QPalette.ToolTipBase, t["FIELD"]),
-        (QPalette.ToolTipText, t["INK"]),
-        (QPalette.PlaceholderText, t["PLACEHOLDER"]),
-        (QPalette.Link, t["FOCUS"]),
-        (QPalette.BrightText, t["FIELD"]),
-        (QPalette.Light, t["RAISED"]),
-        (QPalette.Midlight, t["HAIR"]),
-        (QPalette.Mid, t["HAIR"]),
-        (QPalette.Dark, t["ALU"]),
-        (QPalette.Shadow, "#000000"),
-    ):
-        pal.setColor(role, QColor(color))
-    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
-        pal.setColor(QPalette.Disabled, role, QColor(t["DISABLED"]))
-    app.setPalette(pal)
-    app.setStyleSheet(_stylesheet())
-    return name
-
-
-def _label(text: str = "", role: str | None = None, wrap: bool = False) -> QLabel:
-    w = QLabel(text)
-    if role:
-        w.setProperty("role", role)
-    w.setWordWrap(wrap)
-    return w
-
-
-def _repolish(w: QWidget) -> None:
-    w.style().unpolish(w)
-    w.style().polish(w)
-    w.update()
-
-
-_DOT_ICONS: dict[str, QIcon] = {}
-
-
-def _dot_icon(color: str) -> QIcon:
-    if color in _DOT_ICONS:
-        return _DOT_ICONS[color]
-    pm = QPixmap(20, 20)
-    pm.setDevicePixelRatio(2)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor(color))
-    p.drawEllipse(QRectF(1, 1, 8, 8))
-    p.end()
-    _DOT_ICONS[color] = QIcon(pm)
-    return _DOT_ICONS[color]
-
-
-def _clear_layout(layout: QLayout) -> None:
-    while (item := layout.takeAt(0)) is not None:
-        if item.widget():
-            item.widget().hide()  # deleteLater only runs once the event loop is idle
-            item.widget().deleteLater()
-        elif item.layout():
-            _clear_layout(item.layout())
-
-
-# ---------------------------------------------------------------------- small widgets
-
-
-class FlowLayout(QLayout):
-    """Lays out items left to right, wrapping onto new lines (Qt's flow layout example)."""
-
-    def __init__(self, parent: QWidget | None = None, hspacing: int = 6, vspacing: int = 6):
-        super().__init__(parent)
-        self._items = []
-        self._h, self._v = hspacing, vspacing
-        self.setContentsMargins(0, 0, 0, 0)
-
-    def addItem(self, item) -> None:
-        self._items.append(item)
-
-    def count(self) -> int:
-        return len(self._items)
-
-    def itemAt(self, i):
-        return self._items[i] if 0 <= i < len(self._items) else None
-
-    def takeAt(self, i):
-        return self._items.pop(i) if 0 <= i < len(self._items) else None
-
-    def expandingDirections(self):
-        return Qt.Orientation(0)
-
-    def hasHeightForWidth(self) -> bool:
-        return True
-
-    def heightForWidth(self, width: int) -> int:
-        return self._do_layout(QRect(0, 0, width, 0), test=True)
-
-    def setGeometry(self, rect: QRect) -> None:
-        super().setGeometry(rect)
-        self._do_layout(rect, test=False)
-
-    def sizeHint(self) -> QSize:
-        return self.minimumSize()
-
-    def minimumSize(self) -> QSize:
-        size = QSize()
-        for item in self._items:
-            size = size.expandedTo(item.minimumSize())
-        m = self.contentsMargins()
-        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
-
-    def _do_layout(self, rect: QRect, test: bool) -> int:
-        m = self.contentsMargins()
-        r = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
-        x, y, line = r.x(), r.y(), 0
-        for item in self._items:
-            if item.isEmpty():
-                continue
-            hint = item.sizeHint()
-            if x + hint.width() > r.right() + 1 and line > 0:
-                x, y, line = r.x(), y + line + self._v, 0
-            if not test:
-                item.setGeometry(QRect(QPoint(x, y), hint))
-            x += hint.width() + self._h
-            line = max(line, hint.height())
-        return y + line - rect.y() + m.bottom()
-
-
-class ElidedLabel(QLabel):
-    """A one-line label that elides instead of growing the window."""
-
-    def __init__(self, text: str = "", mode=Qt.ElideRight, role: str | None = None):
-        super().__init__()
-        self._full = ""
-        self._mode = mode
-        if role:
-            self.setProperty("role", role)
-        self.setMinimumWidth(1)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.setText(text)
-
-    def setText(self, text: str) -> None:  # noqa: N802 (Qt API)
-        self._full = text
-        self._elide()
-
-    def text(self) -> str:
-        return self._full
-
-    def sizeHint(self) -> QSize:  # noqa: N802 (the full text, not the elided one)
-        m = self.contentsMargins()
-        return QSize(self.fontMetrics().horizontalAdvance(self._full) + m.left() + m.right() + 2,
-                     super().sizeHint().height())
-
-    def minimumSizeHint(self) -> QSize:  # noqa: N802
-        return QSize(1, super().minimumSizeHint().height())
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._elide()
-
-    def changeEvent(self, event) -> None:  # noqa: N802 (font changes from the stylesheet)
-        super().changeEvent(event)
-        self._elide()
-
-    def _elide(self) -> None:
-        self.updateGeometry()
-        super().setText(self.fontMetrics().elidedText(self._full, self._mode, max(self.width(), 1)))
-        self.setAccessibleName(self._full)
-
-
-class DeviceGlyph(QWidget):
-    """A tiny portable player, the profile's identity in the header."""
-
-    def __init__(self):
-        super().__init__()
-        self.setFixedSize(28, 36)
-
-    def paintEvent(self, _event) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QPen(QColor(T["INK"]), 1.6))
-        p.setBrush(QColor("#2B3038"))
-        p.drawRoundedRect(QRectF(4, 1, 20, 34), 4, 4)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(T["AMBER"]))
-        p.drawRoundedRect(QRectF(7, 4.5, 14, 13), 1.5, 1.5)
-        p.setBrush(QColor("#9AA1A9"))
-        p.drawEllipse(QPointF(14, 26), 4.6, 4.6)
-        p.setBrush(QColor("#2B3038"))
-        p.drawEllipse(QPointF(14, 26), 2.2, 2.2)
-
-
-class RouteArrow(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.setFixedSize(54, 20)
-
-    def paintEvent(self, _event) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QPen(QColor(T["TICK"]), 1.5))
-        p.drawLine(QPointF(4, 10), QPointF(46, 10))
-        p.setBrush(QColor(T["TICK"]))
-        p.drawPolygon(QPolygonF([QPointF(50, 10), QPointF(43, 6), QPointF(43, 14)]))
-
-
-class Segmented(QFrame):
-    """A row of mutually exclusive options (a segmented control)."""
-
-    changed = Signal(object)
-
-    def __init__(self, options: list[tuple[str, object, str]], accessible_name: str = ""):
-        super().__init__()
-        self.setObjectName("Segmented")
-        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
-        self.setAccessibleName(accessible_name)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(3, 3, 3, 3)
-        layout.setSpacing(2)
-        self._group = QButtonGroup(self)
-        self._group.setExclusive(True)
-        self._data: list[object] = []
-        for i, (label, data, tip) in enumerate(options):
-            b = QPushButton(label)
-            b.setCheckable(True)
-            b.setToolTip(tip)
-            b.setAccessibleName(f"{accessible_name}: {label}" if accessible_name else label)
-            b.installEventFilter(self)
-            self._group.addButton(b, i)
-            layout.addWidget(b)
-            self._data.append(data)
-        self._group.idToggled.connect(lambda i, on: on and self.changed.emit(self._data[i]))
-
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802 (arrow keys move the selection)
-        if event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down):
-            step = -1 if event.key() in (Qt.Key_Left, Qt.Key_Up) else 1
-            i = min(max(self._group.id(obj) + step, 0), len(self._data) - 1)
-            target = self._group.button(i)
-            target.setChecked(True)
-            target.setFocus()
-            return True
-        return super().eventFilter(obj, event)
-
-    def currentData(self):  # noqa: N802 (mirrors QComboBox)
-        i = self._group.checkedId()
-        return self._data[i] if i >= 0 else None
-
-    def setCurrentData(self, value) -> None:  # noqa: N802
-        i = self._data.index(value) if value in self._data else 0
-        self._group.button(i).setChecked(True)
-
-
-class RuleChips(QWidget):
-    """Exclusion rules as removable chips plus a field to add more.
-
-    Path patterns and tag rules (``field=pattern``) share the list; ``split()`` separates them.
-    """
-
-    changed = Signal()
-
-    def __init__(self):
-        super().__init__()
-        self._values: list[str] = []
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(4)
-        self._flow_host = QWidget()
-        self._flow = FlowLayout(self._flow_host)
-        outer.addWidget(self._flow_host)
-        self.add_edit = QLineEdit()
-        self.add_edit.setPlaceholderText("Add a path pattern or tag rule, e.g. genre=*audiobook*")
-        self.add_edit.setMinimumWidth(360)
-        self.add_edit.setAccessibleName("Add exclusion rule")
-        self.add_edit.setToolTip(
-            "Press Enter to add. Separate several rules with commas.\n"
-            "Path patterns: relative paths or names, e.g. Podcasts/*, *live*\n"
-            "Tag rules: field=pattern, case-insensitive wildcards (* and ?) matched against the whole value.\n"
-            "Fields: " + ", ".join(TAG_FILTER_FIELDS) + " (any = every field)."
-        )
-        self.add_edit.returnPressed.connect(self._add_from_edit)
-        self.error = _label("", "error", wrap=True)
-        self.error.hide()
-        outer.addWidget(self.error)
-        self._rebuild()
-
-    @staticmethod
-    def is_tag_rule(rule: str) -> bool:
-        name, sep, _ = rule.partition("=")
-        return bool(sep) and name.strip().lower() in TAG_FILTER_FIELDS
-
-    def values(self) -> list[str]:
-        return list(self._values)
-
-    def set_values(self, values: list[str]) -> None:
-        self._values = list(dict.fromkeys(values))
-        self.error.hide()
-        self._rebuild()
-
-    def split(self) -> tuple[list[str], list[str]]:
-        """(path patterns, tag rules)."""
-        return [v for v in self._values if not self.is_tag_rule(v)], [v for v in self._values if self.is_tag_rule(v)]
-
-    def _add_from_edit(self) -> None:
-        errors = []
-        rejected = []
-        added = False
-        for rule in split_csv(self.add_edit.text()):
-            if re.fullmatch(r"\s*\w+\s*=.*", rule):  # looks like a tag rule: check the field name
-                try:
-                    parse_tag_filter(rule)
-                except ValueError as exc:
-                    errors.append(str(exc))
-                    rejected.append(rule)
-                    continue
-            if rule not in self._values:
-                self._values.append(rule)
-                added = True
-        self.error.setText("\n".join(errors))
-        self.error.setVisible(bool(errors))
-        self.add_edit.setText(", ".join(rejected))  # keep only what needs fixing
-        if added:
-            self._rebuild()
-            self.changed.emit()
-        self.add_edit.setFocus()
-
-    def _remove(self, rule: str) -> None:
-        self._values.remove(rule)
-        self._rebuild()
-        self.changed.emit()
-        self.add_edit.setFocus()
-
-    def _rebuild(self) -> None:
-        self._flow.removeWidget(self.add_edit)
-        _clear_layout(self._flow)
-        for rule in self._values:
-            text = rule
-            if self.is_tag_rule(rule):
-                try:
-                    name, pattern = parse_tag_filter(rule)
-                    text = f"{name} = {pattern}"
-                except ValueError:
-                    pass
-            chip = QFrame()
-            chip.setObjectName("RuleChip")
-            h = QHBoxLayout(chip)
-            h.setContentsMargins(11, 3, 6, 3)
-            h.setSpacing(4)
-            lbl = QLabel(text)
-            lbl.setFont(_mono_font(9))
-            h.addWidget(lbl)
-            rm = QToolButton()
-            rm.setObjectName("ChipRemove")
-            rm.setText("×")
-            rm.setToolTip(f"Remove {rule}")
-            rm.setAccessibleName(f"Remove rule {rule}")
-            rm.clicked.connect(lambda _=False, r=rule: self._remove(r))
-            h.addWidget(rm)
-            self._flow.addWidget(chip)
-        self._flow.addWidget(self.add_edit)
-        self._flow_host.updateGeometry()
-
-
-class StorageMeter(QWidget):
-    """The space check drawn as the player's storage, with a scale like a level meter."""
-
-    def __init__(self):
-        super().__init__()
-        self.total: int | None = None
-        self.free: int | None = None
-        self.needed = 0
-        self.progress: float | None = None
-        self.busy = False
-        self.setMinimumHeight(40)
-        self.setMinimumWidth(160)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(420, 40)
-
-    def set_state(self, total: int | None, free: int | None, needed: int) -> None:
-        self.total, self.free, self.needed = total, free, needed
-        self.update()
-
-    def set_progress(self, fraction: float | None, busy: bool = False) -> None:
-        self.progress, self.busy = fraction, busy
-        self.update()
-
-    @staticmethod
-    def _scale_step(total_gib: float) -> float:
-        for step in (0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000):
-            if total_gib / (2 * step) <= 7:
-                return step
-        return 5000
-
-    def paintEvent(self, _event) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        w = self.width() - 2
-        bar = QRectF(1, 4, w, 14)
-        clip = QPainterPath()
-        clip.addRoundedRect(bar, 4, 4)
-        p.setClipPath(clip)
-        p.fillRect(bar, QColor(T["METER_TRACK"]))
-
-        if self.free is not None:
-            total = self.total or self.free  # without a capacity the bar is just the free space
-            used = max(total - self.free, 0) if self.total else 0
-            needed = self.needed
-            top = max(total, used + max(needed, 0), 1)
-
-            def x(b: float) -> float:
-                return 1 + w * b / top
-
-            if needed < 0:  # the sync frees space: show the freed part as lighter, hatched
-                freed = min(-needed, used)
-                p.fillRect(QRectF(1, 4, x(used - freed) - 1, 14), QColor(T["METER_USED"]))
-                part = QRectF(x(used - freed), 4, x(used) - x(used - freed), 14)
-                p.fillRect(part, QColor(T["HATCH"]))
-                p.fillRect(part, QBrush(QColor(T["METER_USED"]), Qt.BDiagPattern))
-            else:
-                p.fillRect(QRectF(1, 4, x(used) - 1, 14), QColor(T["METER_USED"]))
-            if needed > 0:
-                end = used + needed
-                fit_end = min(end, total)
-                span = QRectF(x(used), 4, x(fit_end) - x(used), 14)
-                amber = QColor(T["AMBER"])
-                if self.progress is not None or self.busy:
-                    faded = QColor(T["AMBER"])
-                    faded.setAlpha(90)
-                    p.fillRect(span, faded)
-                    if self.progress is not None:
-                        done = min(x(used + needed * self.progress), x(fit_end))
-                        p.fillRect(QRectF(x(used), 4, done - x(used), 14), amber)
-                else:
-                    p.fillRect(span, amber)
-                if end > total:
-                    p.fillRect(QRectF(x(total), 4, x(end) - x(total), 14), QColor(T["RED"]))
-                # segment gaps, like an LED bar meter, only on this sync's part
-                p.setPen(QPen(QColor(255, 255, 255, 110), 1))
-                xx = x(used) + 6
-                while xx < x(end):
-                    p.drawLine(QPointF(xx, 4), QPointF(xx, 18))
-                    xx += 6
-            p.setClipping(False)
-            if top > total:
-                p.setPen(QPen(QColor(T["RED"]), 2))
-                p.drawLine(QPointF(x(total), 1), QPointF(x(total), 21))
-
-            if self.total:
-                gib = 1024**3
-                step = self._scale_step(total / gib)
-                f = QFont(self.font())
-                f.setPointSizeF(7.5)
-                p.setFont(f)
-                total_label = format_size(total)
-                label_w = p.fontMetrics().horizontalAdvance(total_label) + 6
-                g = 0.0
-                while g * gib <= total:
-                    px = x(g * gib)
-                    major = round(g / step) % 2 == 0
-                    p.setPen(QPen(QColor(T["TICK"]), 1))
-                    p.drawLine(QPointF(px, 21), QPointF(px, 25 if major else 23))
-                    if major and g > 0 and px < x(total) - label_w - 14:
-                        p.setPen(QColor(T["MUTED"]))
-                        p.drawText(QRectF(px - 25, 25, 50, 13), Qt.AlignHCenter | Qt.AlignTop, f"{g:g}")
-                    g += step
-                p.setPen(QColor(T["MUTED"]))
-                p.drawText(QRectF(x(total) - label_w, 25, label_w, 13), Qt.AlignRight | Qt.AlignTop, total_label)
-        p.setClipping(False)
-        p.setPen(QPen(QColor(T["HAIR"]), 1))
-        p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(bar, 4, 4)
-
-
-# ---------------------------------------------------------------------- worker
-
-
-class SyncWorker(QObject):
-    event = Signal(object)
-    planned = Signal(object)
-    finished = Signal(object, str)  # SyncResult | None, error message
-    out_of_space = Signal(str)  # the plan does not fit; the user may retry with ignore_space
-
-    def __init__(self, profile: Profile, dry_run: bool, force: bool, create_target: bool, ignore_space: bool = False):
-        super().__init__()
-        self.cancel = threading.Event()
-        self.engine = SyncEngine(
-            profile,
-            dry_run=dry_run,
-            force=force,
-            create_target=create_target,
-            reporter=self.event.emit,
-            cancel=self.cancel,
-            tag_cache=TagCache(),
-            ignore_space=ignore_space,
-        )
-
-    def run(self) -> None:
-        try:
-            plan = self.engine.build_plan()
-            self.planned.emit(plan)
-            result = self.engine.execute(plan)
-            self.finished.emit(result, "")
-        except InsufficientSpace as exc:
-            self.out_of_space.emit(str(exc))
-            self.finished.emit(None, "")
-        except SyncError as exc:
-            self.finished.emit(None, str(exc))
-        except Exception as exc:  # never let the worker thread die silently
-            logging.exception("sync failed")
-            self.finished.emit(None, f"unexpected error: {exc}")
-
-
-# ---------------------------------------------------------------------- library breakdown
-
-def _outcome(action) -> tuple[str, ActionKind]:
-    """Describe what happens to a track, in words, for the conversion page's breakdown."""
-    kind = action.kind
-    if kind is ActionKind.SKIP:
-        if not action.target_rel:
-            return "left off the player by your filters", kind
-        if action.target_state is TargetState.FOREIGN:
-            return "already on the player, not overwritten", kind
-        return "already on the player, up to date", kind
-    if kind is ActionKind.COPY:
-        return ("copied as-is, never re-encoded" if action.cause is Cause.LOSSY_KEPT else "copied as-is"), kind
-    job = action.job
-    out = job.out_format if job else "?"
-    detail = ""
-    if job and job.bit_depth:
-        detail += f" {job.bit_depth}-bit"
-    if job and job.sample_rate:
-        detail += f" {job.sample_rate / 1000:g} kHz"
-    if action.cause is Cause.TOO_HIRES:
-        return f"downsampled to {out}{detail}", kind
-    if action.cause is Cause.OVER_BITRATE and job:
-        return f"re-encoded to {out} at {job.bitrate} kbps", kind
-    return f"converted to {out}{detail}", kind
-
-
-def _spec_key(spec: str) -> tuple:
-    return tuple(float(n) for n in re.findall(r"\d+(?:\.\d+)?", spec)) or (0.0,)
-
-
-def library_breakdown(plan: Plan, max_specs: int = 4) -> list[tuple[str, str, ActionKind, int]]:
-    """Rows of (source description, outcome, kind, track count) for the audio tracks in a plan.
-
-    Lossless sources are listed with their resolution ("flac 16/44.1, 24/96"); lossy ones by
-    format only, since their bitrates vary from file to file.
-    """
-    groups: dict[tuple[str, ActionKind], dict[str, dict[str, int]]] = {}
-    for a in plan.actions:
-        if a.kind is ActionKind.DELETE or not a.source_format:
-            continue  # deletions, artwork and other extras
-        fmt, _, spec = a.describe_source().partition(" ")
-        if not is_lossless(a.source_format):
-            spec = ""  # lossy bitrates vary from file to file
-        specs = groups.setdefault(_outcome(a), {}).setdefault(fmt, {})
-        specs[spec] = specs.get(spec, 0) + 1
-    rows = []
-    for (outcome, kind), formats in groups.items():
-        parts = []
-        for fmt in sorted(formats, key=lambda f: -sum(formats[f].values())):
-            listed = sorted((sp for sp in formats[fmt] if sp), key=_spec_key)
-            if len(listed) > max_specs:
-                listed = listed[:max_specs] + ["…"]
-            parts.append(f"{fmt} {', '.join(listed)}" if listed else fmt)
-        sep = "; " if any(" " in part for part in parts) else ", "
-        rows.append((sep.join(parts), outcome, kind, sum(sum(v.values()) for v in formats.values())))
-    order = {ActionKind.COPY: 0, ActionKind.CONVERT: 1, ActionKind.SKIP: 2}
-    rows.sort(key=lambda r: (order.get(r[2], 3), -r[3]))
-    return rows
-
 
 # ---------------------------------------------------------------------- main window
-
-
-class _DownloadSignals(QObject):
-    progress = Signal(object, object)  # bytes done, bytes total
-    done = Signal(object, str)  # installed path or None, error message
 
 
 class MainWindow(QMainWindow):
@@ -1085,7 +197,7 @@ class MainWindow(QMainWindow):
     def _section(layout: QVBoxLayout, title: str, first: bool = False) -> None:
         if not first:
             layout.addSpacing(18)
-        layout.addWidget(_label(title, "h1"))
+        layout.addWidget(label(title, "h1"))
 
     def _build_header(self) -> QHBoxLayout:
         head = QHBoxLayout()
@@ -1101,7 +213,7 @@ class MainWindow(QMainWindow):
         # A plain drop-down below the name, showing up to 15 profiles before it scrolls.
         self.profile_combo.setMaxVisibleItems(15)
         # Fonts set in code, not in the stylesheet, so the list below can use a different one.
-        name_font = QFont(_FONTS["ui"])
+        name_font = QFont(FONTS["ui"])
         name_font.setPointSizeF(13)
         name_font.setWeight(QFont.DemiBold)
         self.profile_combo.setFont(name_font)
@@ -1112,7 +224,7 @@ class MainWindow(QMainWindow):
         self.profile_combo.setAccessibleName("Profile")
         self.profile_combo.activated.connect(lambda _: self._load_profile(self.profile_combo.currentText()))
         name.addWidget(self.profile_combo, 0, Qt.AlignLeft)
-        self.device_label = _label("", "muted")
+        self.device_label = label("", "muted")
         name.addWidget(self.device_label)
         head.addLayout(name)
         head.addSpacing(26)
@@ -1186,7 +298,7 @@ class MainWindow(QMainWindow):
             h.addWidget(name)
             h.addStretch(1)
             if i == self.PLAN_PAGE:
-                self.plan_nav_count = _label("", "muted")
+                self.plan_nav_count = label("", "muted")
                 self.plan_nav_count.setAttribute(Qt.WA_TransparentForMouseEvents)
                 h.addWidget(self.plan_nav_count)
             b.toggled.connect(lambda on, lbl=name: self._set_bold(lbl, on))
@@ -1208,7 +320,7 @@ class MainWindow(QMainWindow):
     def _set_bold(label: QLabel, bold: bool) -> None:
         # A stylesheet property, not setFont: re-applying the stylesheet (theme switch) keeps it.
         label.setProperty("strong", bold)
-        _repolish(label)
+        repolish(label)
 
     def _show_page(self, index: int, focus: bool = False) -> None:
         self.stack.setCurrentIndex(index)
@@ -1243,7 +355,7 @@ class MainWindow(QMainWindow):
             sw.setFixedSize(10, 10)
             sw.setProperty("swatch", swatch)
             legend.addWidget(sw)
-            legend.addWidget(_label(text, "hint"))
+            legend.addWidget(label(text, "hint"))
             legend.addSpacing(10)
         legend.addStretch(1)
         meter_col.addLayout(legend)
@@ -1293,7 +405,7 @@ class MainWindow(QMainWindow):
         for row, (cap, edit, title) in enumerate(
             (("Library", self.source_edit, "Select music source folder"), ("Player", self.target_edit, "Select target folder"))
         ):
-            lbl = _label(cap, "muted")
+            lbl = label(cap, "muted")
             lbl.setFixedWidth(70)
             grid.addWidget(lbl, row, 0)
             grid.addLayout(self._path_row(edit, title), row, 1)
@@ -1310,7 +422,7 @@ class MainWindow(QMainWindow):
         self.preset_combo.activated.connect(self._preset_chosen)
         row.addWidget(self.preset_combo)
         self.template_edit = QLineEdit()
-        self.template_edit.setFont(_mono_font())
+        self.template_edit.setFont(mono_font())
         self.template_edit.setAccessibleName("Naming template")
         self.template_edit.textChanged.connect(self._template_changed)
         self.template_edit.setToolTip(self._fields_help())
@@ -1319,12 +431,12 @@ class MainWindow(QMainWindow):
         example_host = QWidget()
         self.template_example = FlowLayout(example_host, hspacing=6, vspacing=6)
         layout.addWidget(example_host)
-        self.template_error = _label("", "error", wrap=True)
+        self.template_error = label("", "error", wrap=True)
         self.template_error.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.template_error.hide()
         layout.addWidget(self.template_error)
         layout.addWidget(
-            _label(
+            label(
                 "{field} inserts a tag, {track:02} pads numbers, text in [ ] is dropped when its field is empty. "
                 "Hover the template for all fields.",
                 "hint",
@@ -1345,7 +457,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.skip_singles_cb)
         row = QHBoxLayout()
         row.setSpacing(12)
-        row.addWidget(_label("Copy along with each album", "muted"))
+        row.addWidget(label("Copy along with each album", "muted"))
         self.extras_edit = QLineEdit()
         self.extras_edit.setAccessibleName("Extra files copied along with each album")
         self.extras_edit.setToolTip("Comma separated file name patterns copied along with each album")
@@ -1378,9 +490,9 @@ class MainWindow(QMainWindow):
 
         row = QHBoxLayout()
         row.setSpacing(10)
-        self._up_to_label = _label("Up to", "muted")
+        self._up_to_label = label("Up to", "muted")
         row.addWidget(self._up_to_label)
-        rates = [r for r in SAMPLE_RATES if r is not None]
+        rates = SAMPLE_RATES
         self.rate_combo = Segmented(
             [(f"{r / 1000:g}" + (" kHz" if r == rates[-1] else ""), r, f"Highest sample rate: {r / 1000:g} kHz") for r in rates]
             + [("Any", None, "No sample rate limit")],
@@ -1404,7 +516,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.mode_combo, 0, Qt.AlignLeft)
         row = QHBoxLayout()
         row.setSpacing(10)
-        self._convert_to_label = _label("Convert to", "muted")
+        self._convert_to_label = label("Convert to", "muted")
         row.addWidget(self._convert_to_label)
         self.format_combo = QComboBox()
         self.format_combo.setAccessibleName("Convert to")
@@ -1413,7 +525,7 @@ class MainWindow(QMainWindow):
         self.format_combo.currentIndexChanged.connect(lambda _: self._template_changed(self.template_edit.text()))
         row.addWidget(self.format_combo)
         row.addSpacing(14)
-        self._bitrate_label = _label("Lossy bitrate", "muted")
+        self._bitrate_label = label("Lossy bitrate", "muted")
         row.addWidget(self._bitrate_label)
         self.bitrate_spin = QSpinBox()
         self.bitrate_spin.setRange(8, 512)
@@ -1450,7 +562,7 @@ class MainWindow(QMainWindow):
             sig.connect(lambda *_: self._update_conversion_state())
 
         self._section(layout, "What happens to your library")
-        self.breakdown_hint = _label("", "muted", wrap=True)
+        self.breakdown_hint = label("", "muted", wrap=True)
         layout.addWidget(self.breakdown_hint)
         self.breakdown_host = QWidget()
         self.breakdown_grid = QGridLayout(self.breakdown_host)
@@ -1462,7 +574,7 @@ class MainWindow(QMainWindow):
         self._section(layout, "ffmpeg")
         row = QHBoxLayout()
         row.setSpacing(12)
-        lbl = _label("ffmpeg", "muted")
+        lbl = label("ffmpeg", "muted")
         lbl.setFixedWidth(70)
         row.addWidget(lbl)
         self.ffmpeg_edit = QLineEdit()
@@ -1475,7 +587,7 @@ class MainWindow(QMainWindow):
         btn.clicked.connect(self._browse_ffmpeg)
         row.addWidget(btn)
         layout.addLayout(row)
-        self.ffmpeg_status = _label("", "muted", wrap=True)
+        self.ffmpeg_status = label("", "muted", wrap=True)
         self.ffmpeg_status.setContentsMargins(82, 0, 0, 0)
         self.ffmpeg_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(self.ffmpeg_status)
@@ -1502,7 +614,7 @@ class MainWindow(QMainWindow):
         self.force_cb.setToolTip("Copy/convert every file again, even if it is up to date on the target")
         layout.addWidget(self.force_cb)
         layout.addWidget(
-            _label(
+            label(
                 "Files already present on the player are never overwritten unless dapsync created them "
                 "and the source has changed (or force re-transfer is on).",
                 "hint",
@@ -1512,19 +624,19 @@ class MainWindow(QMainWindow):
         self._section(layout, "Appearance")
         row = QHBoxLayout()
         row.setSpacing(12)
-        row.addWidget(_label("Theme", "muted"))
-        self.theme_seg = Segmented([(label, key, "") for key, label in THEME_MODES.items()], "Theme")
+        row.addWidget(label("Theme", "muted"))
+        self.theme_seg = Segmented([(text, key, "") for key, text in THEME_MODES.items()], "Theme")
         self.theme_seg.setCurrentData(self._theme_mode)
         self.theme_seg.changed.connect(self._theme_chosen)
         row.addWidget(self.theme_seg)
         row.addStretch(1)
         layout.addLayout(row)
-        layout.addWidget(_label("Saved for this computer, not in the profile.", "hint"))
+        layout.addWidget(label("Saved for this computer, not in the profile.", "hint"))
 
         self._section(layout, "Performance")
         row = QHBoxLayout()
         row.setSpacing(12)
-        row.addWidget(_label("Parallel conversions", "muted"))
+        row.addWidget(label("Parallel conversions", "muted"))
         self.workers_spin = QSpinBox()
         self.workers_spin.setRange(0, 64)
         self.workers_spin.setSpecialValueText("Auto (CPU count)")
@@ -1541,9 +653,9 @@ class MainWindow(QMainWindow):
 
         empty = QWidget()
         el = self._page_layout(empty)
-        el.addWidget(_label("Nothing planned yet", "h1"))
+        el.addWidget(label("Nothing planned yet", "h1"))
         el.addWidget(
-            _label(
+            label(
                 "Choose Preview to see what will be copied, converted or deleted. "
                 "Nothing is written until you choose Sync.",
                 "muted",
@@ -1557,7 +669,7 @@ class MainWindow(QMainWindow):
         pl = QVBoxLayout(page)
         pl.setContentsMargins(26, 22, 26, 16)
         pl.setSpacing(12)
-        self.plan_heading = _label("", "muted")
+        self.plan_heading = label("", "muted")
         pl.addWidget(self.plan_heading)
 
         filters = QHBoxLayout()
@@ -1567,7 +679,7 @@ class MainWindow(QMainWindow):
             cb = QPushButton(kind.value.capitalize())
             cb.setProperty("kindchip", True)
             cb.setCheckable(True)
-            cb.setIcon(_dot_icon(KIND_COLORS[kind]))
+            cb.setIcon(dot_icon(KIND_COLORS[kind]))
             cb.setIconSize(QSize(10, 10))
             cb.setAccessibleName(f"Show {kind.value}")
             cb.setChecked(kind is not ActionKind.SKIP)
@@ -1583,7 +695,7 @@ class MainWindow(QMainWindow):
         self._filter_timer.timeout.connect(self._apply_plan_filter)
         self.plan_filter_edit.textChanged.connect(lambda _: self._filter_timer.start())
         filters.addWidget(self.plan_filter_edit, 1)
-        self.plan_count_label = _label("", "muted")
+        self.plan_count_label = label("", "muted")
         filters.addWidget(self.plan_count_label)
 
         self.plan_tree = QTreeWidget()
@@ -1634,7 +746,7 @@ class MainWindow(QMainWindow):
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(20000)
-        self.log_view.setFont(_mono_font(9))
+        self.log_view.setFont(mono_font(9))
         self.log_view.hide()
         ll.addWidget(self.log_view)
 
@@ -1663,7 +775,7 @@ class MainWindow(QMainWindow):
         match = next((n for n, t in TEMPLATE_PRESETS.items() if t == text), CUSTOM_PRESET)
         self.preset_combo.setCurrentText(match)
         fmt = self.format_combo.currentData() or "mp3"
-        _clear_layout(self.template_example)
+        clear_layout(self.template_example)
         try:
             example = render_template(text, SAMPLE_VALUES, OUTPUT_FORMATS[fmt].extension)
         except TemplateError as exc:
@@ -1684,7 +796,7 @@ class MainWindow(QMainWindow):
             h.addWidget(lbl)
             self.template_example.addWidget(chip)
             if i < len(parts) - 1:
-                self.template_example.addWidget(_label("/", "muted"))
+                self.template_example.addWidget(label("/", "muted"))
         self.template_example.parentWidget().setAccessibleName("Example: " + example)
 
     def _browse_ffmpeg(self) -> None:
@@ -1799,7 +911,7 @@ class MainWindow(QMainWindow):
             return
         apply_theme(app, self._theme_mode)
         for kind, chip in self.kind_filters.items():
-            chip.setIcon(_dot_icon(KIND_COLORS[kind]))
+            chip.setIcon(dot_icon(KIND_COLORS[kind]))
         if self._last_plan is not None:
             self._populate_plan(self._last_plan)  # row colours and dots
         for w in (self.meter, self.centralWidget()):
@@ -1938,7 +1050,7 @@ class MainWindow(QMainWindow):
     def _refresh_profiles(self, select: str | None = None) -> None:
         self.profile_combo.clear()
         self.profile_combo.addItems(self.store.names())
-        list_font = QFont(_FONTS["ui"])
+        list_font = QFont(FONTS["ui"])
         list_font.setPointSizeF(10.5)
         list_font.setWeight(QFont.Normal)  # explicit, or the combo's semibold shows through
         for i in range(self.profile_combo.count()):
@@ -2027,7 +1139,7 @@ class MainWindow(QMainWindow):
         self.status.setText(small)
         self.status.setToolTip(small)
         self.status.setProperty("tone", tone or "")
-        _repolish(self.status)
+        repolish(self.status)
 
     def _flash(self, text: str) -> None:
         """A short-lived message in the status line, then back to the space check."""
@@ -2140,7 +1252,7 @@ class MainWindow(QMainWindow):
                 text += f": {self._warnings[0]}"
         self.log_summary.setText(text)
         self.log_summary.setProperty("tone", "error" if e else "")
-        _repolish(self.log_summary)
+        repolish(self.log_summary)
 
     def _set_log_expanded(self, expanded: bool) -> None:
         self.log_toggle.setText(("▾" if expanded else "▸") + "  Log")
@@ -2234,7 +1346,7 @@ class MainWindow(QMainWindow):
             self.sync_btn.setToolTip("Stop after the files in progress")
         else:
             self.sync_btn.setToolTip("")
-        _repolish(self.sync_btn)
+        repolish(self.sync_btn)
 
     def _on_event(self, ev: Event) -> None:
         if ev.kind == "phase":
@@ -2280,7 +1392,7 @@ class MainWindow(QMainWindow):
             )
             item.setData(0, Qt.UserRole, a.kind.value)
             item.setData(1, Qt.UserRole + 1, a.target_rel)
-            item.setIcon(0, _dot_icon(KIND_COLORS[a.kind]))
+            item.setIcon(0, dot_icon(KIND_COLORS[a.kind]))
             item.setForeground(0, color)
             item.setFont(0, semibold)
             item.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
@@ -2332,7 +1444,7 @@ class MainWindow(QMainWindow):
         menu.exec(self.plan_tree.header().mapToGlobal(pos))
 
     def _update_breakdown(self) -> None:
-        _clear_layout(self.breakdown_grid)
+        clear_layout(self.breakdown_grid)
         plan = self._last_plan
         if plan is None:
             self.breakdown_hint.setText("Preview to see how each kind of file is handled.")
@@ -2347,12 +1459,12 @@ class MainWindow(QMainWindow):
         self.breakdown_hint.setText(hint)
         for i, (exts, outcome, kind, count) in enumerate(rows):
             a = QLabel(exts)
-            a.setFont(_mono_font())
+            a.setFont(mono_font())
             self.breakdown_grid.addWidget(a, i, 0)
             b = QLabel(outcome)
             b.setProperty("kind", kind.value)
             self.breakdown_grid.addWidget(b, i, 1)
-            c = _label(f"{count:,}", "muted")
+            c = label(f"{count:,}", "muted")
             c.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             self.breakdown_grid.addWidget(c, i, 2)
         self.breakdown_grid.setColumnStretch(3, 1)

@@ -350,7 +350,8 @@ Layout (`src/dapsync/`):
 | Module         | Purpose |
 |----------------|---------|
 | `cli.py`       | argparse CLI |
-| `gui.py`       | PySide6 GUI |
+| `gui/`         | PySide6 GUI: `window.py` (main window), `widgets.py`, `theme.py` (colours, stylesheet), `workers.py` (background threads) |
+| `breakdown.py` | per-format summary of a plan, shown in the GUI |
 | `sync.py`      | planning, manifest, execution |
 | `converter.py` | ffmpeg invocation, tag/cover writing |
 | `metadata.py`  | tag reading (mutagen) and tag cache |

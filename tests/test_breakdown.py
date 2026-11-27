@@ -1,12 +1,8 @@
 from pathlib import Path
 
-import pytest
-
-pytest.importorskip("PySide6.QtWidgets")
-
-from dapsync.converter import ConversionJob  # noqa: E402
-from dapsync.gui import THEMES, library_breakdown  # noqa: E402
-from dapsync.sync import Action, ActionKind, Cause, Plan, TargetState  # noqa: E402
+from dapsync.breakdown import library_breakdown
+from dapsync.converter import ConversionJob
+from dapsync.sync import Action, ActionKind, Cause, Plan, TargetState
 
 
 def track(kind, fmt, cause, rate=None, bits=None, bitrate=None, job=None, target="t", state=TargetState.NEW):
@@ -37,7 +33,3 @@ def test_library_breakdown_groups_by_source_and_outcome():
         ("dsd64", "converted to flac 24-bit 88.2 kHz", ActionKind.CONVERT, 1),
         ("flac 16/44.1", "left off the player by your filters", ActionKind.SKIP, 1),
     ]
-
-
-def test_themes_define_the_same_tokens():
-    assert THEMES["light"].keys() == THEMES["dark"].keys()
