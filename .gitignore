@@ -8,3 +8,6 @@ src/dapsync/_version.py
 .pytest_cache/
 .idea/workspace.xml
 .idea/
+build-flatpak/
+.flatpak-builder/
+*.flatpak

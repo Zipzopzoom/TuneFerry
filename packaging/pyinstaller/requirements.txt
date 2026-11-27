@@ -1,0 +1,7 @@
+# Build tools for the Windows/macOS apps (see build.py). Keep PySide6-Essentials in step with
+# packaging/flatpak/update-requirements.py.
+pyinstaller==6.22.3
+pillow==13.0.0
+PySide6-Essentials==6.12.0
+truststore==0.10.5
+mutagen==1.48.1  # its source is attached to each release (GPL-2.0)

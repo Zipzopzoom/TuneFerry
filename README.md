@@ -50,6 +50,40 @@ shows how much of the player's storage the sync will use.
 
 ## Installation
 
+### Ready-made downloads
+
+Each [release](https://github.com/Zipzopzoom/DapSync/releases) has apps that need no Python.
+The Flatpak uses the ffmpeg of its runtime. The Windows and macOS apps do not include ffmpeg:
+if none is installed, they offer to download a ready-made build directly from its publisher
+(gyan.dev for Windows, Martin Riedl for macOS; GPL-3.0). The download is checked against a known
+checksum and stored in your user data folder. You can also install ffmpeg yourself, see below.
+
+| System | File | How to install |
+|--------|------|----------------|
+| Linux | `DapSync-<version>-linux-x86_64.flatpak` | `flatpak install --user DapSync-<version>-linux-x86_64.flatpak` (fetches the runtime from Flathub), then start DapSync from the app menu |
+| Windows 10/11 (64-bit) | `DapSync-<version>-windows-x64.zip` | Unpack the zip anywhere and start `DapSync.exe` in the `DapSync` folder |
+| macOS 14+ (Apple Silicon) | `DapSync-<version>-macos-arm64.zip` | Unpack the zip and move `DapSync.app` to *Applications* |
+
+The apps are not signed with a paid developer certificate, so the systems warn on first start:
+
+- **Windows:** SmartScreen shows "Windows protected your PC". Choose **More info › Run anyway**.
+- **macOS:** the first start is blocked. Open **System Settings › Privacy & Security** and choose
+  **Open Anyway** for DapSync (or run `xattr -dr com.apple.quarantine /Applications/DapSync.app`).
+
+**Flatpak notes:** the app can read your home folder and write to removable media
+(`/run/media`, `/media`, `/mnt`, MTP devices). For a library elsewhere, grant access with
+`flatpak override --user --filesystem=/path/to/music:ro io.github.zipzopzoom.DapSync`.
+The command line works too: `flatpak run --command=dapsync io.github.zipzopzoom.DapSync --help`.
+Profiles of the Flatpak are stored in `~/.var/app/io.github.zipzopzoom.DapSync/config/dapsync`,
+separately from a pip installation.
+
+The packaged apps include third-party software (Qt/PySide6, mutagen, Python) under their own
+licenses; see `packaging/licenses/THIRD-PARTY-NOTICES.txt`. The license texts are inside each
+download, and each release has the source code of the bundled (L)GPL components attached as
+`DapSync-<version>-third-party-sources.tar`.
+
+### With pip
+
 DapSync is **not published on PyPI**, so `pip install dapsync` will not work. Download the
 source code first, then install it with pip from the downloaded folder.
 
@@ -100,7 +134,9 @@ You need **ffmpeg** on your `PATH` for conversion (copying works without it):
 | macOS   | `brew install ffmpeg`                                 |
 | Windows | `winget install Gyan.FFmpeg`                          |
 
-Alternatively, set the ffmpeg path in the profile (`--ffmpeg`) or via `DAPSYNC_FFMPEG`.
+Alternatively, set the ffmpeg path in the profile (`--ffmpeg`) or via `DAPSYNC_FFMPEG`. On Windows
+(x64) and macOS (Apple Silicon), `dapsync get-ffmpeg` (or the button in the GUI) downloads a
+ready-made ffmpeg from its publisher after asking you.
 Check what is available with `dapsync formats`.
 
 ## Quick start
@@ -291,8 +327,19 @@ git tag v2026.11.0
 git push origin v2026.11.0
 ```
 
-GitHub Actions then runs the tests, builds the wheel and source archive and publishes them as a
-GitHub release with generated release notes. Between releases, `dapsync --version` shows a
+GitHub Actions then runs the tests and builds the wheel and source archive, the Linux Flatpak
+(`packaging/flatpak/`), the Windows and macOS apps (`packaging/pyinstaller/`; each app runs a
+self-check before it is archived) and an archive with the source code of the bundled (L)GPL
+components (`packaging/licenses/fetch_sources.py`). Everything is published as a GitHub release
+with generated release notes.
+
+When changing the PySide6 version, update it in `packaging/pyinstaller/requirements.txt`,
+`packaging/flatpak/update-requirements.py`, `packaging/licenses/fetch_sources.py` and
+`packaging/licenses/make_qt_notices.py`, then run the two generator scripts.
+
+The packages can also be built locally: `packaging/flatpak/build.sh` (needs `flatpak-builder`),
+and on Windows/macOS `pip install -r packaging/pyinstaller/requirements.txt .` followed by
+`python packaging/pyinstaller/build.py`. Between releases, `dapsync --version` shows a
 development version such as `2026.11.1.dev3+g1a2b3c4`.
 
 Layout (`src/dapsync/`):
@@ -307,7 +354,8 @@ Layout (`src/dapsync/`):
 | `naming.py`    | templates and filename sanitising |
 | `config.py`    | profile model and storage |
 | `formats.py`   | format table, ffmpeg discovery |
-| `paths.py`     | per-OS config/cache directories |
+| `ffmpeg_download.py` | optional ffmpeg download (Windows/macOS), on request |
+| `paths.py`     | per-OS config/cache/data directories |
 
 The README screenshots are generated from the real GUI with a small demo library (needs ffmpeg;
 your own profiles and settings are not touched):
