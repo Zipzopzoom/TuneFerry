@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=77", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "dapsync"
-version = "0.1.0"
+dynamic = ["version"]  # from the git tag (vYEAR.MONTH.PATCH), via setuptools-scm
 description = "Synchronize and convert a music library to a digital audio player (DAP). Hobby project: all code was written by AI (Claude), not by the publisher."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,6 +29,9 @@ dapsync-gui = "dapsync.gui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools_scm]
+version_file = "src/dapsync/_version.py"
 
 [tool.setuptools.package-data]
 dapsync = ["resources/*"]

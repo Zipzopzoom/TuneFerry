@@ -1,0 +1,53 @@
+name: Release
+
+# Push a tag like v2026.11.0 (YEAR.MONTH.PATCH, no zero padding) to publish a release.
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Build wheel and source archive
+        run: |
+          python -m pip install build packaging
+          python -m build
+
+      - name: Check that the tag and the built version agree
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python - <<'EOF'
+          import os, pathlib, re, sys
+          from packaging.version import Version
+
+          tag = os.environ["TAG"]
+          if not re.fullmatch(r"v[0-9]{4}\.[1-9][0-9]?\.[0-9]+", tag):
+              sys.exit(f"tag {tag!r} is not vYEAR.MONTH.PATCH without zero padding, e.g. v2026.11.0")
+          wheel = next(pathlib.Path("dist").glob("*.whl"))
+          built = wheel.name.split("-")[1]
+          if Version(built) != Version(tag[1:]):
+              sys.exit(f"built version {built} does not match tag {tag}")
+          print(f"releasing {built}")
+          EOF
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --title "DapSync ${TAG#v}" --generate-notes --verify-tag

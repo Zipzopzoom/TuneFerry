@@ -281,6 +281,20 @@ pip install -e ".[gui,dev]"
 pytest
 ```
 
+### Releasing
+
+Versions follow `YEAR.MONTH.PATCH` (e.g. `2026.11.0`, then `2026.11.1`, `2026.12.0`; no zero
+padding) and come from the git tag, so there is no version number to edit in the code. To release:
+
+```bash
+git tag v2026.11.0
+git push origin v2026.11.0
+```
+
+GitHub Actions then runs the tests, builds the wheel and source archive and publishes them as a
+GitHub release with generated release notes. Between releases, `dapsync --version` shows a
+development version such as `2026.11.1.dev3+g1a2b3c4`.
+
 Layout (`src/dapsync/`):
 
 | Module         | Purpose |
