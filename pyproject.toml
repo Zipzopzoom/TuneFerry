@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,8 @@ version = "0.1.0"
 description = "Synchronize and convert a music library to a digital audio player (DAP). Hobby project: all code was written by AI (Claude), not by the publisher."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "CC0-1.0"
+license-files = ["LICENSE"]
 dependencies = ["mutagen>=1.46"]
 classifiers = [
     "Operating System :: OS Independent",

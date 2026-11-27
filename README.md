@@ -18,6 +18,14 @@ problems in plain language, trying the results, and choosing what to keep.
 Please judge the code with that in mind. I don't claim authorship of it, and it hasn't had the
 line-by-line review that hand-written, professionally maintained software would get.
 
+## License
+
+DapSync is dedicated to the public domain under
+[CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/) (see [LICENSE](LICENSE)).
+I claim no copyright or other rights in any part of this project. To the extent I hold any,
+I waive them: you may copy, modify, distribute and use it, also commercially, without asking
+and without crediting anyone. It comes without any warranty.
+
 ## Screenshots
 
 The plan of a preview: what will be converted, copied or deleted and why. The bar at the bottom
