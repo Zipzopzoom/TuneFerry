@@ -1,0 +1,55 @@
+DapSync - third-party software notices
+======================================
+
+DapSync itself is dedicated to the public domain under CC0 1.0 Universal (see LICENSE).
+The packaged versions of DapSync (Flatpak, Windows and macOS downloads) also contain the
+following software, which keeps its own license. The license texts are in this folder.
+
+Source code: every GitHub release of DapSync has the file
+DapSync-<version>-third-party-sources.tar attached, next to the app downloads. It contains the
+unmodified source code of mutagen, PySide6/Shiboken6 and the Qt modules listed below, in exactly
+the versions bundled with that release.
+
+Qt 6.12.0 and PySide6 / Shiboken6 6.12.0 (PySide6-Essentials)
+  License: GNU Lesser General Public License v3 (LGPL-3.0.txt, which refers to GPL-3.0.txt)
+  Qt's own third-party components and their notices: QT-THIRD-PARTY-NOTICES.txt
+  Upstream source: https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.12.0-src/
+                   https://download.qt.io/official_releases/qt/6.12/6.12.0/submodules/
+  The Qt and PySide6 libraries are included as separate shared libraries. You may replace them
+  with modified or compatible versions of the same libraries.
+
+ICU 73 (Linux / Flatpak only, part of the PySide6 Linux wheels)
+  License: Unicode License (ICU-LICENSE.txt)
+
+mutagen 1.48.1
+  License: GNU General Public License v2 or later (GPL-2.0.txt)
+  Upstream source: https://github.com/quodlibet/mutagen, https://pypi.org/project/mutagen/1.48.1/
+
+Python (Windows and macOS downloads; the Flatpak uses the Python of its runtime)
+  License: Python Software Foundation License, including the notices of the third-party
+  components that ship with Python (Python/LICENSE.txt)
+
+truststore 0.10.5 (Windows and macOS downloads)
+  License: MIT
+  Copyright (c) 2022 Seth Michael Larson
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+  and associated documentation files (the "Software"), to deal in the Software without
+  restriction, including without limitation the rights to use, copy, modify, merge, publish,
+  distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+  Software is furnished to do so, subject to the following conditions:
+  The above copyright notice and this permission notice shall be included in all copies or
+  substantial portions of the Software.
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING
+  BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+  NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+  DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+PyInstaller bootloader (Windows and macOS downloads)
+  License: GPL-2.0 with the PyInstaller bootloader exception, which allows distributing the
+  bundled app under any license. https://github.com/pyinstaller/pyinstaller
+
+ffmpeg is NOT included in any DapSync download. The Flatpak uses the ffmpeg of its runtime
+(org.freedesktop.Platform). The Windows and macOS apps can download a ready-made ffmpeg build
+directly from its publisher when you ask them to; that build comes with its publisher's license
+(GPL-3.0) and source code offer.
