@@ -3,7 +3,7 @@
     cd screenshots && QT_QPA_PLATFORM=offscreen ../.venv/bin/python make_screenshots.py
 
 Runs the real GUI offscreen against a small generated library (needs ffmpeg). Nothing touches
-your own profiles or settings: HOME, XDG_CONFIG_HOME and the DapSync config/cache folders all
+your own profiles or settings: HOME, XDG_CONFIG_HOME and the DapSync config/cache/data folders all
 point into a temporary directory. The player is a folder whose free space is reported as that of
 a 2 GiB card, so the storage meter has something to show.
 """
@@ -29,6 +29,7 @@ os.environ.update(
     XDG_CONFIG_HOME=str(tmp / "xdg"),
     DAPSYNC_CONFIG_DIR=str(tmp / "config"),
     DAPSYNC_CACHE_DIR=str(tmp / "cache"),
+    DAPSYNC_DATA_DIR=str(tmp / "data"),
 )
 library = home / "Music"
 player = home / "FiiO M11" / "Music"
