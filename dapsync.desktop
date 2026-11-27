@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=DapSync
+GenericName=Music Sync
+Comment=Synchronize and convert a music library to a digital audio player
+Exec=@LAUNCHER@ gui
+Icon=dapsync
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=music;sync;DAP;player;convert;ffmpeg;
+StartupNotify=true
+StartupWMClass=dapsync
