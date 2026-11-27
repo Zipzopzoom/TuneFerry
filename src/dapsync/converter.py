@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import logging
 import re
 import subprocess
@@ -277,6 +278,11 @@ def shrink_cover(ffmpeg: str | None, data: bytes, size: int = COMPACT_COVER_SIZE
     """Re-encode cover art as a small baseline JPEG; None if that is not possible."""
     if not ffmpeg:
         return None
+    return _shrink_cover_cached(ffmpeg, data, size)
+
+
+@functools.lru_cache(maxsize=64)  # tracks of an album share their cover: resize it once
+def _shrink_cover_cached(ffmpeg: str, data: bytes, size: int) -> bytes | None:
     scale = f"scale={size}:{size}:force_original_aspect_ratio=decrease"
     cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-frames:v", "1",
            "-vf", scale, "-pix_fmt", "yuvj420p", "-q:v", "3", "-c:v", "mjpeg", "-f", "image2pipe", "pipe:1"]

@@ -407,3 +407,16 @@ def test_enabling_compact_tags_resyncs_mp3s(library, tmp_path):
     assert "AC-DC/Live/03 Thunder - Struck.mp3" in changed
     assert "Unknown Artist/Unknown Album/untagged.mp3" in changed
     assert not any(rel.endswith(".flac") for rel in changed)
+
+
+def test_staging_folder_is_cleaned_up(library, tmp_path):
+    from dapsync.paths import user_cache_dir
+
+    dst = tmp_path / "dap"
+    dst.mkdir()
+    p = make_profile(library, dst)
+    p.conversion.supported_formats = ["mp3"]  # forces conversions through the staging folder
+    result = SyncEngine(p).run()
+    assert result.failed == 0 and result.converted > 0
+    assert list((user_cache_dir() / "staging").iterdir()) == []
+    assert not list(dst.rglob("*.dapsync-tmp*"))

@@ -4,11 +4,16 @@ from __future__ import annotations
 
 import errno
 import fnmatch
+import itertools
 import json
 import logging
 import os
+import queue
+import shutil
 import stat
+import tempfile
 import threading
+import time
 import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -32,6 +37,7 @@ from .formats import EXTENSION_FORMATS, OUTPUT_FORMATS, find_ffmpeg, is_lossless
 from .metadata import TagCache, TrackInfo, matching_tag_filter
 from .space import SpaceEstimate, estimate_output_size, estimate_space
 from .naming import TemplateError, build_values, render_template, sanitize_component
+from .paths import user_cache_dir
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +46,8 @@ DSD_DEFAULT_MAX_RATE = 176400
 # and container overhead vary a little, and re-encoding to save a few % only loses quality.
 BITRATE_TOLERANCE = 1.10
 MANIFEST_SAVE_EVERY = 20
+WRITE_SLOTS = 2  # parallel writes to the target; slow flash media get slower with more
+STAGING_MAX_AGE = 24 * 3600  # seconds; staging folders left behind by a crash are removed after this
 
 
 class SyncError(RuntimeError):
@@ -322,6 +330,27 @@ def _dedupe(target_rel: str, taken: set[str]) -> str:
 # --------------------------------------------------------------------------- engine
 
 
+def _unlink_quietly(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _staging_dir() -> Path:
+    """A fresh local folder for files prepared before they are written to the target."""
+    base = user_cache_dir() / "staging"
+    base.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    for old in base.glob("sync-*"):  # left behind by a crashed run
+        try:
+            if now - old.stat().st_mtime > STAGING_MAX_AGE:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
+    return Path(tempfile.mkdtemp(prefix="sync-", dir=base))
+
+
 class SyncEngine:
     def __init__(
         self,
@@ -491,7 +520,7 @@ class SyncEngine:
                             raise SyncError(msg)
                         plan.warnings.append(msg)
 
-        plan.space = estimate_space(plan, workers=self._workers(), atomic_writes=p.atomic_writes)
+        plan.space = estimate_space(plan, workers=WRITE_SLOTS, atomic_writes=p.atomic_writes)
         if plan.space.status == "tight":
             plan.warnings.append(f"the target may run out of space: {plan.space.summary()}")
         for w in plan.warnings:
@@ -632,39 +661,122 @@ class SyncEngine:
         return result
 
     def _transfer_all(self, plan: Plan, transfers: list[Action], manifest: Manifest, result: SyncResult) -> None:
-        total = len(transfers)
-        copy_slots = threading.Semaphore(2)  # parallel writes to slow flash media hurt more than help
-        with ThreadPoolExecutor(max_workers=self._workers()) as pool:
-            futures = {pool.submit(self._transfer, plan, a, manifest, copy_slots): a for a in transfers}
-            for done, fut in enumerate(as_completed(futures), 1):
-                a = futures[fut]
-                try:
-                    result.bytes_written += fut.result()
-                    if a.kind is ActionKind.CONVERT:
-                        result.converted += 1
-                    else:
-                        result.copied += 1
-                    self._progress(done, total, f"{a.kind.value:8} {a.target_rel}", a)
-                except Cancelled:
-                    self._progress(done, total, "cancelled", a)
-                except Exception as exc:
-                    result.failed += 1
-                    result.errors.append((a.source_rel, str(exc)))
-                    self._log(f"FAILED {a.source_rel}: {exc}", logging.ERROR, a)
-                    self._progress(done, total, f"failed {a.target_rel}", a)
-                    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
-                        self._log("Target device is full - stopping.", logging.ERROR)
-                        self.cancel.set()
-                if done % MANIFEST_SAVE_EVERY == 0:
-                    try:
-                        manifest.save()
-                    except OSError:
-                        pass
+        """Run the transfers as a two-stage pipeline.
 
-    def _transfer(self, plan: Plan, a: Action, manifest: Manifest, copy_slots: threading.Semaphore) -> int:
+        Stage 1 (one thread per CPU): conversions, and copies whose tags get rewritten, are
+        prepared in a local staging folder, where ffmpeg output and tag rewrites are cheap.
+        Stage 2 (WRITE_SLOTS threads): every file is written to the target in one sequential
+        pass. Prepared files go first, so the CPU never waits for slow media; plain copies fill
+        the gaps. Only a few prepared files may wait at a time, which keeps staging small.
+        """
+        total = len(transfers)
+        workers = self._workers()
+        outcomes: queue.Queue = queue.Queue()  # (action, bytes written | exception)
+        writes: queue.PriorityQueue = queue.PriorityQueue()  # (priority, seq, (action, staged) | None)
+        waiting = threading.BoundedSemaphore(workers * 2)  # prepared files not yet written
+        seq = itertools.count()
+        staging = _staging_dir()
+
+        def prepare(a: Action) -> None:
+            staged = None
+            try:
+                while not waiting.acquire(timeout=0.2):
+                    if self.cancel.is_set():
+                        raise Cancelled()
+                staged = staging / f"{uuid.uuid4().hex}{PurePosixPath(a.target_rel).suffix}"
+                self._prepare(plan, a, staged)
+            except BaseException as exc:
+                if staged is not None:
+                    _unlink_quietly(staged)
+                    waiting.release()
+                outcomes.put((a, exc))
+                return
+            writes.put((0, next(seq), (a, staged)))
+
+        def writer() -> None:
+            while True:
+                _, _, item = writes.get()
+                if item is None:
+                    return
+                a, staged = item
+                try:
+                    outcomes.put((a, self._write(plan, a, staged or a.source, manifest)))
+                except BaseException as exc:
+                    outcomes.put((a, exc))
+                finally:
+                    if staged is not None:
+                        _unlink_quietly(staged)
+                        waiting.release()
+
+        writer_threads = [threading.Thread(target=writer, daemon=True) for _ in range(WRITE_SLOTS)]
+        for t in writer_threads:
+            t.start()
+        try:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for a in transfers:
+                    if self._needs_staging(a):
+                        pool.submit(prepare, a)
+                    else:
+                        writes.put((1, next(seq), (a, None)))
+                for done in range(1, total + 1):
+                    a, outcome = outcomes.get()
+                    self._record(a, outcome, done, total, result)
+                    if done % MANIFEST_SAVE_EVERY == 0:
+                        try:
+                            manifest.save()
+                        except OSError:
+                            pass
+        except BaseException:
+            self.cancel.set()
+            raise
+        finally:
+            for _ in writer_threads:
+                writes.put((2, next(seq), None))
+            for t in writer_threads:
+                t.join()
+            shutil.rmtree(staging, ignore_errors=True)
+
+    def _record(self, a: Action, outcome, done: int, total: int, result: SyncResult) -> None:
+        if isinstance(outcome, Cancelled):
+            self._progress(done, total, "cancelled", a)
+        elif isinstance(outcome, BaseException):
+            result.failed += 1
+            result.errors.append((a.source_rel, str(outcome)))
+            self._log(f"FAILED {a.source_rel}: {outcome}", logging.ERROR, a)
+            self._progress(done, total, f"failed {a.target_rel}", a)
+            if isinstance(outcome, OSError) and outcome.errno == errno.ENOSPC:
+                self._log("Target device is full - stopping.", logging.ERROR)
+                self.cancel.set()
+        else:
+            result.bytes_written += outcome
+            if a.kind is ActionKind.CONVERT:
+                result.converted += 1
+            else:
+                result.copied += 1
+            self._progress(done, total, f"{a.kind.value:8} {a.target_rel}", a)
+
+    def _needs_staging(self, a: Action) -> bool:
+        return a.kind is ActionKind.CONVERT or self._compacts_copy(a)
+
+    def _prepare(self, plan: Plan, a: Action, staged: Path) -> None:
+        """Stage 1: produce the finished file locally (conversion or copy with new tags)."""
         if self.cancel.is_set():
             raise Cancelled()
         assert a.source is not None
+        if a.kind is ActionKind.CONVERT:
+            assert a.job is not None and plan.ffmpeg
+            convert(plan.ffmpeg, a.source, staged, a.job, a.tags, self.cancel)
+            return
+        self._copy(a.source, staged)
+        try:
+            write_compact_id3(staged, a.tags, extract_cover(a.source), plan.ffmpeg)
+        except Exception as exc:  # tagging problems should not fail the transfer
+            self._log(f"could not retag {a.target_rel}: {exc}", logging.WARNING, a)
+
+    def _write(self, plan: Plan, a: Action, src: Path, manifest: Manifest) -> int:
+        """Stage 2: write a finished file to the target (via a temp file + rename if atomic)."""
+        if self.cancel.is_set():
+            raise Cancelled()
         dst = plan.target_root / a.target_rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         if self.profile.atomic_writes:
@@ -672,17 +784,8 @@ class SyncEngine:
         else:
             tmp = dst
         try:
-            if a.kind is ActionKind.CONVERT:
-                assert a.job is not None and plan.ffmpeg
-                convert(plan.ffmpeg, a.source, tmp, a.job, a.tags, self.cancel)
-            else:
-                with copy_slots:
-                    self._copy(a.source, tmp)
-                if self._compacts_copy(a):
-                    try:
-                        write_compact_id3(tmp, a.tags, extract_cover(a.source), plan.ffmpeg)
-                    except Exception as exc:  # tagging problems should not fail the transfer
-                        self._log(f"could not retag {a.target_rel}: {exc}", logging.WARNING, a)
+            self._copy(src, tmp)
+            if a.kind is ActionKind.COPY:
                 try:
                     os.utime(tmp, ns=(a.mtime_ns, a.mtime_ns))
                 except OSError:
@@ -690,10 +793,7 @@ class SyncEngine:
             if tmp != dst:
                 os.replace(tmp, dst)
         except BaseException:
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
+            _unlink_quietly(tmp)
             raise
         manifest.set(
             a.target_rel,

@@ -307,8 +307,11 @@ dapsync.exe sync -p fiio -q
   appear under gvfs, which can't rename files. Disable atomic writes there
   (`--no-atomic-writes`), or better, sync to the SD card through a card reader or USB
   mass-storage mode.
-* Copying to slow flash media is limited to 2 parallel writes; conversions use all CPU
-  cores (`--workers`).
+* Conversions use all CPU cores (`--workers`) and are prepared in a local staging folder
+  (in the cache directory), including all tag rewriting. Every file is then written to the
+  player in one sequential pass, by at most 2 writers at a time, because slow flash media get
+  slower with more parallel writes. Converted files go first, so the CPU never waits for the
+  player.
 
 ## Development
 
