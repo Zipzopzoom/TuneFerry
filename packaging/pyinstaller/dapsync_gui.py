@@ -11,9 +11,14 @@ def smoke_test(report: str) -> int:
     The release workflow runs the app with ``--smoke-test REPORT``. A windowed app has no
     console, so the result is written to the REPORT file as well as given as exit code.
     """
+    import faulthandler
     import tempfile
     import traceback
     from pathlib import Path
+
+    # A crash (e.g. an access violation on Windows) leaves its stack trace here.
+    crash_log = open(report + ".crash", "w", encoding="utf-8")  # noqa: SIM115 (open until exit)
+    faulthandler.enable(crash_log, all_threads=True)
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     for var in ("DAPSYNC_CONFIG_DIR", "DAPSYNC_CACHE_DIR", "DAPSYNC_DATA_DIR"):
@@ -33,10 +38,19 @@ def smoke_test(report: str) -> int:
         lines.append(f"ffmpeg download: {source.url if source else None}")
         context = ffmpeg_download._ssl_context()
         lines.append(f"TLS context: {type(context).__module__}.{type(context).__name__}")
+        from PySide6.QtCore import QEvent
+
         app = QApplication([sys.argv[0]])
-        MainWindow(ProfileStore())
+        window = MainWindow(ProfileStore())
         app.processEvents()
         lines.append("GUI created")
+        # Shut Qt down in order: exiting with live windows can crash while the DLLs unload.
+        window.close()
+        window.deleteLater()
+        app.sendPostedEvents(None, QEvent.DeferredDelete)
+        app.processEvents()
+        del window
+        lines.append("GUI closed")
         needed = {"LICENSE", "THIRD-PARTY-NOTICES.txt", "LGPL-3.0.txt", "GPL-2.0.txt", "LICENSE.txt"}
         missing = needed - set(licenses)
         if missing:

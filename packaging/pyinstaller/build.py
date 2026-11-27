@@ -91,7 +91,10 @@ def main() -> None:
     code = subprocess.run([str(binary), "--smoke-test", str(report)], timeout=300).returncode
     print(report.read_text(encoding="utf-8") if report.exists() else "(no smoke test report)")
     if code != 0:
-        raise SystemExit(f"smoke test failed (exit code {code})")
+        crash = report.with_name(report.name + ".crash")
+        if crash.exists() and crash.read_text(encoding="utf-8", errors="replace").strip():
+            print("crash report:\n" + crash.read_text(encoding="utf-8", errors="replace"))
+        raise SystemExit(f"smoke test failed (exit code {code:#x})")
 
     out = ROOT / "dist" / f"DapSync-{version}-{platform_tag()}.zip"
     out.parent.mkdir(exist_ok=True)
