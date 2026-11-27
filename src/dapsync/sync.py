@@ -69,6 +69,24 @@ class Action:
     est_size: int = 0  # expected size of the written file (exact for copies)
     est_uncertainty: float = 0.0  # relative
     existing_size: int | None = None  # size of the file currently at the target path
+    # What the source track is (audio files only; empty for extras and deletions).
+    source_format: str = ""
+    sample_rate: int | None = None
+    bit_depth: int | None = None
+    bitrate: int | None = None  # kbps
+
+    def describe_source(self) -> str:
+        """E.g. 'flac 24/96', 'dsd64', 'mp3 320 kbps', or just the format when details are unknown."""
+        fmt = self.source_format
+        if not fmt:
+            return ""
+        if fmt == "dsd" and self.sample_rate:
+            return f"dsd{round(self.sample_rate / 44100)}"
+        if is_lossless(fmt):
+            if self.bit_depth and self.sample_rate:
+                return f"{fmt} {self.bit_depth}/{self.sample_rate / 1000:g}"
+            return f"{fmt} {self.sample_rate / 1000:g} kHz" if self.sample_rate else fmt
+        return f"{fmt} {self.bitrate} kbps" if self.bitrate else fmt
 
 
 @dataclass
@@ -179,6 +197,12 @@ class Manifest:
 
 
 # --------------------------------------------------------------------------- decisions
+
+
+def _track_details(info: TrackInfo) -> dict:
+    """The source track's format and resolution, as stored on its plan action."""
+    bits = info.bits_per_sample if info.bits_per_sample and info.bits_per_sample >= 8 else None
+    return {"source_format": info.format, "sample_rate": info.sample_rate, "bit_depth": bits, "bitrate": info.bitrate}
 
 
 def plan_conversion(info: TrackInfo, conv: ConversionSettings) -> tuple[ConversionJob | None, str]:
@@ -385,14 +409,19 @@ class SyncEngine:
         )
 
         for (path, rel, st), info in zip(audio_files, infos):
+            details = _track_details(info)
             if rel in tag_excluded:
                 reason = f"excluded by tag filter {tag_excluded[rel]}"
-                plan.actions.append(Action(ActionKind.SKIP, "", path, rel, reason, size=st.st_size, mtime_ns=st.st_mtime_ns))
+                plan.actions.append(
+                    Action(ActionKind.SKIP, "", path, rel, reason, size=st.st_size, mtime_ns=st.st_mtime_ns, **details)
+                )
                 continue
             if rel in singles:
                 # Not part of the plan's targets, so a copy from an earlier sync counts as an orphan.
                 reason = "single (only track of its album)" if info.tags.get("album") else "single (no album tag)"
-                plan.actions.append(Action(ActionKind.SKIP, "", path, rel, reason, size=st.st_size, mtime_ns=st.st_mtime_ns))
+                plan.actions.append(
+                    Action(ActionKind.SKIP, "", path, rel, reason, size=st.st_size, mtime_ns=st.st_mtime_ns, **details)
+                )
                 continue
             if info.error:
                 plan.warnings.append(f"{rel}: could not read tags ({info.error}), using file name")
@@ -413,7 +442,7 @@ class SyncEngine:
             if parent != ".":
                 target_dirs[str(PurePosixPath(rel).parent)].add(parent)
             kind = ActionKind.CONVERT if job else ActionKind.COPY
-            action = Action(kind, deduped, path, rel, reason, job, info.tags, st.st_size, st.st_mtime_ns)
+            action = Action(kind, deduped, path, rel, reason, job, info.tags, st.st_size, st.st_mtime_ns, **details)
             if job:
                 action.est_size, action.est_uncertainty = estimate_output_size(info, job, st.st_size)
             else:

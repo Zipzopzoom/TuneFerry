@@ -2,7 +2,7 @@ import pytest
 
 from dapsync.converter import ConversionJob
 from dapsync.metadata import TrackInfo
-from dapsync.space import SpaceEstimate, estimate_output_size, format_size, on_disk
+from dapsync.space import SpaceEstimate, disk_total, estimate_output_size, format_size, on_disk
 
 
 def test_lossy_estimate_is_duration_times_bitrate_plus_art():
@@ -44,6 +44,11 @@ def test_space_status_and_helpers():
     assert format_size(1536) == "1.5 KiB" and format_size(-3 * 1024**3) == "-3.0 GiB"
 
 
+def test_disk_total(tmp_path):
+    assert disk_total(tmp_path) > 0
+    assert disk_total(tmp_path / "missing" / "dir") is None
+
+
 def test_headroom_only_for_replaced_files(library, tmp_path):
     from dapsync.config import Profile
     from dapsync.sync import SyncEngine
@@ -53,6 +58,7 @@ def test_headroom_only_for_replaced_files(library, tmp_path):
     p = Profile(name="t", source=str(library), target=str(dst), workers=2)
     p.conversion.supported_formats = ["mp3", "flac"]
     fresh = SyncEngine(p).build_plan().space
+    assert fresh.total_bytes and fresh.total_bytes >= fresh.free_bytes
     assert fresh.headroom_bytes == 0 and fresh.freed_bytes == 0
     SyncEngine(p).run()
     forced = SyncEngine(p, force=True).build_plan().space

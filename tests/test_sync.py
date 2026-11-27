@@ -322,3 +322,23 @@ def test_space_estimate_and_preflight(library, tmp_path, monkeypatch):
     assert SyncEngine(p2, dry_run=True).run().failed == 0  # dry runs only report
     plan = SyncEngine(p2).build_plan()
     assert plan.space.status == "short" and "NOT ENOUGH SPACE" in plan.space.summary()
+
+
+def test_plan_actions_describe_their_source(library, tmp_path):
+    from dapsync.sync import Action
+
+    plan = SyncEngine(make_profile(library, tmp_path / "dap"), create_target=True).build_plan()
+    by_source = {a.source_rel: a for a in plan.actions}
+    hires = by_source["misc/hires.flac"]
+    assert (hires.source_format, hires.sample_rate, hires.bit_depth) == ("flac", 96000, 24)
+    assert hires.describe_source() == "flac 24/96"
+    song = by_source["misc/song.mp3"]
+    assert song.source_format == "mp3" and song.bit_depth is None and 120 <= song.bitrate <= 136
+    assert song.describe_source() == f"mp3 {song.bitrate} kbps"
+    # Extras carry no track details.
+    assert all(not a.source_format for a in plan.actions if a.source_rel.endswith("cover.jpg"))
+
+    assert Action(ActionKind.COPY, "x", source_format="dsd", sample_rate=2822400).describe_source() == "dsd64"
+    assert Action(ActionKind.COPY, "x", source_format="flac", sample_rate=44100).describe_source() == "flac 44.1 kHz"
+    assert Action(ActionKind.COPY, "x", source_format="ogg").describe_source() == "ogg"
+    assert Action(ActionKind.DELETE, "x").describe_source() == ""

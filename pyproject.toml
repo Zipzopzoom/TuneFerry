@@ -29,5 +29,8 @@ dapsync-gui = "dapsync.gui:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+dapsync = ["resources/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

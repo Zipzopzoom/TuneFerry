@@ -113,6 +113,14 @@ def disk_info(path: Path) -> tuple[int | None, int]:
     return free, cluster
 
 
+def disk_total(path: Path) -> int | None:
+    """Total capacity in bytes of the filesystem holding ``path`` (None if unavailable)."""
+    try:
+        return shutil.disk_usage(path).total
+    except OSError:
+        return None
+
+
 def on_disk(size: int, cluster: int) -> int:
     """Space a file of ``size`` bytes occupies: whole allocation units."""
     return math.ceil(size / cluster) * cluster if size else 0
@@ -140,6 +148,7 @@ class SpaceEstimate:
     headroom_bytes: int = 0  # temporary files that exist alongside the old ones
     uncertainty_bytes: int = 0
     free_bytes: int | None = None
+    total_bytes: int | None = None  # capacity of the target filesystem
     cluster: int = 4096
 
     @property
@@ -186,7 +195,8 @@ def estimate_space(plan: Plan, *, workers: int, atomic_writes: bool) -> SpaceEst
     from .sync import ActionKind
 
     free, cluster = disk_info(plan.target_root) if plan.target_root.is_dir() else (None, 4096)
-    est = SpaceEstimate(free_bytes=free, cluster=cluster)
+    total = disk_total(plan.target_root) if free is not None else None
+    est = SpaceEstimate(free_bytes=free, total_bytes=total, cluster=cluster)
     replaced_sizes: list[int] = []
     new_dirs: set[str] = set()
     for a in plan.actions:
